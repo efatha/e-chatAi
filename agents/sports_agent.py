@@ -49,7 +49,8 @@ _SQUAD_ASK = re.compile(
     r"|\b(?:start\w*|players?)\b.{0,40}\b(?:11|eleven)\b"
     r"|\bline[- ]?up\b"
     r"|\b(?:list of|squad|roster)\b.{0,40}\bplayers?\b"
-    r"|\bplayers?\s+(?:of|for)\b",
+    r"|\bplayers?\s+(?:of|for)\b"
+    r"|\b(?!many\b|best\b|all\b|these\b|those\b|some\b|other\b|good\b|top\b|young\b|key\b|both\b|few\b|most\b|any\b|the\b)[a-z0-9][\w'’.-]*(?:\s+[a-z0-9][\w'’.-]*){0,3}\s+players?\b",
     re.IGNORECASE,
 )
 _SKIP = {
@@ -373,7 +374,7 @@ def _lineup_answer(text, focus):
         return _with_boards({
             "text": f"Starting 11 for {event.get('title')} on {event.get('date')}:\n" + "\n".join(lines) + "\n\nSource: ESPN match summary, retrieved for this answer.",
             "focus": {"team": team["name"], "event": event.get("id") or "", "espn_league": event.get("espn_league") or ""},
-        }, lines)
+        }, lines, team["name"])
     if specific_match:
         return {
             "text": f"The starting 11 for {event.get('title')} on {event.get('date')} at {event.get('time') or 'an unlisted time'} Africa/Kampala is not published, so I won't invent the names.",
@@ -392,25 +393,33 @@ def _lineup_answer(text, focus):
                     + "\n\nSource: ESPN match summary, retrieved for this answer."
                 ),
                 "focus": {"team": last_team["name"], "event": last_event.get("id") or "", "espn_league": last_event.get("espn_league") or ""},
-            }, previous_lines)
+            }, previous_lines, last_team["name"])
     return {
         "text": f"The starting 11 for {event.get('title')} on {event.get('date')} at {event.get('time') or 'an unlisted time'} Africa/Kampala is not published, so I won't invent the names.",
         "focus": {"team": team["name"], "event": event.get("id") or "", "espn_league": event.get("espn_league") or ""},
     }
 
 
-def _with_boards(result, lines):
-    boards = []
+def _team_key(name):
+    plain = _plain(name)
+    mapped = _plain(_ALIASES.get(plain, name))
+    if plain in {"congo dr", "dr congo", "drc"} or mapped in {"dr congo", "drc"}:
+        return "dr congo"
+    return mapped or plain
+
+
+def _with_boards(result, lines, team_name):
+    wanted = _team_key(team_name)
+    label = ""
     for line in lines:
-        label = line.split(":", 1)[0].strip()
-        squad = _squad_list(f"players of {label}") if label else None
-        card = (squad or {}).get("card")
-        if card:
-            boards.append(card)
-    if len(boards) == 1:
-        result["card"] = boards[0]
-    elif boards:
-        result["card"] = {"kind": "xi", "boards": boards}
+        side = line.split(":", 1)[0].strip()
+        if side and _team_key(side) == wanted:
+            label = side
+            break
+    squad = _squad_list(f"players of {label or team_name}") if (label or team_name) else None
+    card = (squad or {}).get("card")
+    if card and _team_key(card.get("title") or "") == wanted:
+        result["card"] = card
     return result
 
 
@@ -484,6 +493,11 @@ def _squad_list(text):
 
 def _fotmob_team(name):
     from urllib.parse import quote
+    plain = _plain(name)
+    if plain in {"congo dr", "dr congo", "drc"}:
+        name = "DR Congo"
+    else:
+        name = _ALIASES.get(plain, name)
     payload = _fotmob_json("/api/data/search/suggest?term=" + quote(name)) or []
     teams = []
     for block in payload if isinstance(payload, list) else []:
