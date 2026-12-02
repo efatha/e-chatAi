@@ -1,5 +1,7 @@
 """Sports answers from TheSportsDB and English Wikipedia, or an explicit gap."""
 
+import base64
+import hashlib
 import os
 import random
 import re
@@ -115,7 +117,7 @@ _CONCEPTS = (
 def sports_reply(message, focus=None, conversation=None):
     """Answer a sports question, or return None when the message is not about sport."""
     focus = dict(focus or {})
-    text = _bind(re.sub(r"\s+", " ", (message or "")).strip(), focus, conversation)
+    text = _continue_headline(_bind(re.sub(r"\s+", " ", (message or "")).strip(), focus, conversation), conversation)
     if not text:
         return None
     concept = _concept(text)
@@ -368,10 +370,10 @@ def _lineup_answer(text, focus):
     specific_match = bool(re.search(r"\b(next|tomorrow|that match)\b", text, re.IGNORECASE))
     lines = _starter_lines(event)
     if lines:
-        return {
+        return _with_boards({
             "text": f"Starting 11 for {event.get('title')} on {event.get('date')}:\n" + "\n".join(lines) + "\n\nSource: ESPN match summary, retrieved for this answer.",
             "focus": {"team": team["name"], "event": event.get("id") or "", "espn_league": event.get("espn_league") or ""},
-        }
+        }, lines)
     if specific_match:
         return {
             "text": f"The starting 11 for {event.get('title')} on {event.get('date')} at {event.get('time') or 'an unlisted time'} Africa/Kampala is not published, so I won't invent the names.",
@@ -382,7 +384,7 @@ def _lineup_answer(text, focus):
         last_event, last_team = previous
         previous_lines = _starter_lines(last_event)
         if previous_lines:
-            return {
+            return _with_boards({
                 "text": (
                     f"The starting 11 for the next match is not published. "
                     f"The last listed match was {_score_line(last_event)}\n"
@@ -390,11 +392,26 @@ def _lineup_answer(text, focus):
                     + "\n\nSource: ESPN match summary, retrieved for this answer."
                 ),
                 "focus": {"team": last_team["name"], "event": last_event.get("id") or "", "espn_league": last_event.get("espn_league") or ""},
-            }
+            }, previous_lines)
     return {
         "text": f"The starting 11 for {event.get('title')} on {event.get('date')} at {event.get('time') or 'an unlisted time'} Africa/Kampala is not published, so I won't invent the names.",
         "focus": {"team": team["name"], "event": event.get("id") or "", "espn_league": event.get("espn_league") or ""},
     }
+
+
+def _with_boards(result, lines):
+    boards = []
+    for line in lines:
+        label = line.split(":", 1)[0].strip()
+        squad = _squad_list(f"players of {label}") if label else None
+        card = (squad or {}).get("card")
+        if card:
+            boards.append(card)
+    if len(boards) == 1:
+        result["card"] = boards[0]
+    elif boards:
+        result["card"] = {"kind": "xi", "boards": boards}
+    return result
 
 
 def _starter_lines(event):
@@ -426,36 +443,92 @@ def _starter_lines(event):
 
 def _squad_list(text):
     team_name = _subject(text)
-    item = _espn_pick(team_name) if team_name else None
-    if not item:
-        return {"text": f"I couldn't find {team_name or 'that team'} on the football roster, so I won't invent the players."}
-    try:
-        page = requests.get(
-            f"https://site.api.espn.com/apis/site/v2/sports/soccer/{item['league']}/teams/{item['id']}/roster",
-            headers=_HEADERS,
-            timeout=12,
-        )
-        page.raise_for_status()
-        athletes = page.json().get("athletes") or []
-    except (requests.RequestException, ValueError):
-        return {"text": f"I couldn't read the squad for {item.get('displayName') or team_name}, so I won't invent the players."}
-    names = []
-    for athlete in athletes:
-        name = athlete.get("displayName") or ""
-        position = ((athlete.get("position") or {}).get("abbreviation") or "")
-        if name:
-            names.append(f"{name} ({position})" if position else name)
-    if not names:
-        return {"text": f"The roster for {item.get('displayName')} has no players listed, so I won't invent them."}
-    shown = item.get("displayName") or team_name
-    portrait = _portrait(_team_logo(item), shown, "Team badge")
-    result = {
-        "text": f"Squad listed for {shown}:\n" + "\n".join(names) + "\n\nSource: ESPN team roster, retrieved for this answer.",
-        "focus": {"team": shown, "espn_league": item.get("league") or ""},
+    found = _fotmob_team(team_name) if team_name else None
+    if not found:
+        return {"text": f"I couldn't find {team_name or 'that team'} on FotMob, so I won't invent the players."}
+    team_id, shown = found
+    page = _fotmob_json(f"/api/data/teams?id={team_id}") or {}
+    lineup = (page.get("overview") or {}).get("lastLineupStats") or {}
+    starters = lineup.get("starters") or []
+    players = []
+    for player in starters:
+        layout = player.get("verticalLayout") or {}
+        try:
+            across = float(layout.get("x"))
+            down = float(layout.get("y"))
+        except (TypeError, ValueError):
+            continue
+        rating = ((player.get("performance") or {}).get("rating"))
+        players.append({
+            "name": player.get("name") or "",
+            "image": f"https://images.fotmob.com/image_resources/playerimages/{player.get('id')}.png",
+            "rating": rating if isinstance(rating, (int, float)) else "",
+            "shirt": player.get("shirtNumber") or "",
+            "x": across,
+            "y": down,
+        })
+    if not players:
+        return {"text": f"FotMob has no published lineup for {shown}, so I won't invent the players."}
+    formation = lineup.get("formation") or ""
+    return {
+        "text": (
+            f"Last starting XI for {shown}"
+            + (f", {formation}" if formation else "")
+            + ".\n\nSource: [FotMob](https://www.fotmob.com/teams/"
+            + f"{team_id}/overview/{shown.lower().replace(' ', '-')}), retrieved for this answer."
+        ),
+        "focus": {"team": shown},
+        "card": {"kind": "xi", "title": shown, "formation": formation, "players": players},
     }
-    if portrait:
-        result["portrait"] = portrait
-    return result
+
+
+def _fotmob_team(name):
+    from urllib.parse import quote
+    payload = _fotmob_json("/api/data/search/suggest?term=" + quote(name)) or []
+    teams = []
+    for block in payload if isinstance(payload, list) else []:
+        for item in block.get("suggestions") or []:
+            if item.get("type") == "team":
+                teams.append(item)
+    if not teams:
+        return None
+    wanted = name.casefold()
+    senior = [
+        item for item in teams
+        if not re.search(r"\b(u-?\d+|women|w)\b", item.get("name") or "", re.IGNORECASE)
+    ] or teams
+    exact = [item for item in senior if (item.get("name") or "").casefold() == wanted]
+    chosen = (exact or senior)[0]
+    team_id = str(chosen.get("id") or "")
+    if not team_id:
+        return None
+    return team_id, chosen.get("name") or name
+
+
+def _continue_headline(text, conversation):
+    """Keep a best-matches question when the next line only moves the day."""
+    if re.search(r"\b(top|best|biggest|popular)\b", text or "", re.IGNORECASE) and re.search(r"\bmatch", text or "", re.IGNORECASE):
+        return text
+    if not re.search(r"\b(tomorrow|today|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", text or "", re.IGNORECASE):
+        return text
+    if re.search(r"\b(score|result|standing|weather|table)\b", text or "", re.IGNORECASE):
+        return text
+    current = re.sub(r"\s+", " ", (text or "").lower()).strip(" ?!.")
+    for item in reversed(conversation or []):
+        content = str(item.get("content") or "")
+        norm = re.sub(r"\s+", " ", content.lower()).strip(" ?!.")
+        if not norm or norm == current:
+            continue
+        role = item.get("role") or ""
+        if role in {"", "assistant"} and (
+            "popular teams playing" in norm or "next popular fixtures" in norm or "no popular club is listed" in norm
+        ):
+            return f"best matches {_day_word(text)}"
+        if role in {"", "user"} and re.search(r"\b(top|best|biggest|popular)\b", content, re.IGNORECASE) and re.search(r"\bmatch", content, re.IGNORECASE):
+            return f"best matches {_day_word(text)}"
+        if content.strip():
+            break
+    return text
 
 
 def _bind(text, focus, conversation):
@@ -672,23 +745,27 @@ def _competition_board(text):
     if not headline:
         return None
     today = datetime.now(_KAMPALA).date()
-    day = today + timedelta(days=1) if _asked_day(text, today)[1] == "tomorrow" else today
-    chosen = _popular_fixtures(day)
+    day = _calendar_day(text, today)
+    chosen, popular = _popular_fixtures(day)
     if not chosen:
         return {
             "text": (
                 f"No fixture on {day.isoformat()} (Africa/Kampala) is in a major league "
-                "or involves a top-ranked national team. I won't present a smaller league as a top match."
+                "or involves a popular club. I won't present a smaller league as a top match."
             )
         }
     lines = _as_list([_board_line(item) for item in chosen])
+    if popular:
+        heading = f"Top matches for {day.isoformat()} (Africa/Kampala)"
+    else:
+        heading = f"No popular club is listed on {day.isoformat()} (Africa/Kampala). The major-league match that day"
     return {
         "text": (
-            f"Top matches for {day.isoformat()} (Africa/Kampala):\n"
+            f"{heading}:\n"
             + "\n".join(lines)
             + "\n\nSource: [ESPN soccer](https://www.espn.com/soccer/), retrieved for this answer."
         ),
-        "card": _match_card(f"Top matches, {day.isoformat()}", chosen),
+        "card": _match_card(heading, chosen),
     }
 
 
@@ -713,14 +790,139 @@ def _popular_fixtures(day):
         for item in _espn_scoreboard(slug, day):
             item = dict(item)
             item["league"] = label
+            if item.get("date") != day.isoformat():
+                continue
             item["weight"] = base + _side_weight(item.get("title") or "", ranks)
+            item["popular"] = _side_weight(item.get("title") or "", {}) >= 80
             found.append(item)
-    found.sort(key=lambda item: item["weight"], reverse=True)
-    return found[:5]
+    found.sort(key=lambda item: (item["popular"], item["weight"]), reverse=True)
+    popular = [item for item in found if item["popular"]]
+    return (popular or found)[:8], bool(popular)
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_FOTMOB_LEAGUES = {
+    ("ENG", "Premier League"),
+    ("ESP", "LaLiga"),
+    ("GER", "Bundesliga"),
+    ("FRA", "Ligue 1"),
+    ("ITA", "Serie A"),
+    ("INT", "Champions League"),
+    ("INT", "Europa League"),
+}
+_FOTMOB_SALT = "78857cb2c2a2f49ae6a2fdb7e4046c4099caa8e06da4950a30da923a85ac247e"
+_FOTMOB_FOOT = "nnarbfotmob"
+_FOTMOB_FOO = "production:209cc7cf6914ff1861d761c688b4e41373288c51"
+_FOTMOB_BUILD = "1796135052330"
+
+
+def _day_word(text):
+    for name in _WEEKDAYS:
+        if re.search(rf"\b{name}\b", text or "", re.IGNORECASE):
+            return name
+    if re.search(r"\btomorrow\b", text or "", re.IGNORECASE):
+        return "tomorrow"
+    return "today"
+
+
+def _calendar_day(text, today):
+    for index, name in enumerate(_WEEKDAYS):
+        if re.search(rf"\b{name}\b", text or "", re.IGNORECASE):
+            return today + timedelta(days=(index - today.weekday()) % 7)
+    if _asked_day(text, today)[1] == "tomorrow":
+        return today + timedelta(days=1)
+    return today
+
+
+def _fotmob_sign(url):
+    body = {"url": url, "code": int(time.time() * 1000), "foo": _FOTMOB_FOO, "buildTime": _FOTMOB_BUILD}
+    raw = json_dumps(body)
+    signature = hashlib.md5((raw + _FOTMOB_SALT).encode()).hexdigest().upper()
+    packed = json_dumps({"body": body, "signature": signature})
+    return base64.b64encode(packed.encode()).decode()
+
+
+def json_dumps(value):
+    import json
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _fotmob_json(path):
+    try:
+        response = requests.get(
+            "https://www.fotmob.com" + path,
+            headers={
+                **_HEADERS,
+                "Referer": "https://www.fotmob.com/",
+                "fotmob-client": hashlib.md5((datetime.now(ZoneInfo("UTC")).strftime("%Y%m%d") + _FOTMOB_FOOT).encode()).hexdigest().upper(),
+                "x-mas": _fotmob_sign(path),
+            },
+            timeout=12,
+        )
+        response.raise_for_status()
+        return response.json()
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def _fotmob_popular(day):
+    """Popular clubs from FotMob for one calendar date, and nothing from another date."""
+    path = f"/api/data/matches?date={day.strftime('%Y%m%d')}"
+    try:
+        response = requests.get(
+            "https://www.fotmob.com" + path,
+            headers={
+                **_HEADERS,
+                "Referer": "https://www.fotmob.com/",
+                "fotmob-client": hashlib.md5((datetime.now(ZoneInfo("UTC")).strftime("%Y%m%d") + _FOTMOB_FOOT).encode()).hexdigest().upper(),
+                "x-mas": _fotmob_sign(path),
+            },
+            timeout=12,
+        )
+        response.raise_for_status()
+        leagues = response.json().get("leagues") or []
+    except (requests.RequestException, ValueError):
+        return None
+    found = []
+    for league in leagues:
+        if ((league.get("ccode") or ""), (league.get("name") or "")) not in _FOTMOB_LEAGUES:
+            continue
+        for match in league.get("matches") or []:
+            status = match.get("status") or {}
+            if status.get("cancelled"):
+                continue
+            stamp = status.get("utcTime") or ""
+            try:
+                kick = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=ZoneInfo("UTC")).astimezone(_KAMPALA)
+            except ValueError:
+                try:
+                    kick = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=ZoneInfo("UTC")).astimezone(_KAMPALA)
+                except ValueError:
+                    continue
+            if kick.date() != day:
+                continue
+            home = (match.get("home") or {}).get("name") or ""
+            away = (match.get("away") or {}).get("name") or ""
+            title = f"{home} vs {away}".strip()
+            found.append({
+                "title": title,
+                "date": kick.strftime("%Y-%m-%d"),
+                "time": kick.strftime("%H:%M"),
+                "league": league.get("name") or "",
+                "venue": "",
+                "home_score": (match.get("home") or {}).get("score"),
+                "away_score": (match.get("away") or {}).get("score"),
+                "score": "",
+                "finished": bool(status.get("finished")),
+                "live": bool(status.get("started")) and not status.get("finished"),
+                "popular": _side_weight(title, {}) >= 80,
+            })
+    popular = [item for item in found if item["popular"]]
+    return (popular or found[:8]), bool(popular)
 
 
 def _side_weight(title, ranks):
-    lowered = title.lower()
+    lowered = "".join(ch for ch in unicodedata.normalize("NFKD", title) if not unicodedata.combining(ch)).lower()
     weight = 0
     if any(re.search(rf"\b{re.escape(club)}\b", lowered) for club in _MAJOR_CLUBS):
         weight += 80
@@ -1253,7 +1455,8 @@ def _yesterday_answer(text):
 _MAJOR_CLUBS = (
     "bayern", "real madrid", "barcelona", "manchester city", "manchester united",
     "liverpool", "arsenal", "chelsea", "tottenham", "juventus", "inter", "milan",
-    "napoli", "paris", "dortmund", "leverkusen", "atletico", "ajax", "benfica", "porto",
+    "napoli", "paris saint-germain", "dortmund", "leverkusen", "leipzig", "atletico", "ajax", "benfica", "porto",
+    "marseille", "monaco", "lyon",
 )
 
 

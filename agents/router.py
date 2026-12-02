@@ -73,9 +73,14 @@ def _remembered_focus(text, focus, conversation):
 def _reuse_subject(text, focus, conversation=None):
     """A short follow-up keeps the last match, city, person, or topic."""
     lowered = re.sub(r"\s+", " ", (text or "").lower()).strip(" ?!.")
+    weekday = re.fullmatch(r"(?:what about |and )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)", lowered)
+    if weekday and _recent_topic(conversation) == "sport" and _followed_best_matches(conversation, lowered):
+        return f"best matches {weekday.group(1)}"
     if lowered in {"and tomorrow", "tomorrow", "what about tomorrow", "and today", "today", "what about today"}:
         if _recent_topic(conversation) == "sport":
             when = "tomorrow" if "tomorrow" in lowered else "today"
+            if _followed_best_matches(conversation, lowered):
+                return f"best matches {when}"
             return f"what football matches are listed {when}"
     about = re.fullmatch(r"(?:what about|and) (.+)", lowered)
     if about and (_recent_topic(conversation) == "sport" or (focus or {}).get("team")):
@@ -123,6 +128,27 @@ def _about_creator(conversation):
             continue
         body = re.sub(r"^[a-z .'-]{1,40},\s+", "", content)
         return "efatha" in body
+    return False
+
+
+def _followed_best_matches(conversation, current):
+    """The previous turn was a best-matches answer, not the follow-up itself."""
+    for item in reversed(conversation or []):
+        content = str(item.get("content") or "")
+        norm = re.sub(r"\s+", " ", content.lower()).strip(" ?!.")
+        if not norm or norm == current:
+            continue
+        role = item.get("role")
+        if role in (None, "assistant") and (
+            "popular teams playing" in norm
+            or "next popular fixtures" in norm
+            or "no popular club is listed" in norm
+        ):
+            return True
+        if role in (None, "user") and re.search(r"\b(top|best|biggest|popular)\b", content, re.IGNORECASE) and re.search(r"\bmatch", content, re.IGNORECASE):
+            return True
+        if content.strip():
+            return False
     return False
 
 

@@ -443,7 +443,45 @@ const renderStanding = (card) => {
   return root;
 };
 
+const renderSquad = (card) => {
+  const root = document.createElement("div");
+  root.className = "xi-set";
+  if (card.title) {
+    const title = document.createElement("p");
+    title.className = "xi-title";
+    title.textContent = card.formation ? `${card.title}, ${card.formation}` : card.title;
+    root.appendChild(title);
+  }
+  const pitch = document.createElement("div");
+  pitch.className = "xi-board";
+  (card.players || []).forEach((player) => {
+    const spot = document.createElement("div");
+    spot.className = "xi-player";
+    const x = Math.min(0.92, Math.max(0.08, Number(player.x) || 0.5));
+    const y = Math.min(0.92, Math.max(0.08, Number(player.y) || 0.5));
+    spot.style.left = `${x * 100}%`;
+    spot.style.top = `${y * 100}%`;
+    const image = document.createElement("img");
+    image.src = `/chat-image?src=${encodeURIComponent(player.image || "")}`;
+    image.alt = player.name || "";
+    image.addEventListener("error", () => image.remove());
+    const name = document.createElement("span");
+    name.textContent = player.name || "";
+    spot.append(image, name);
+    pitch.appendChild(spot);
+  });
+  root.appendChild(pitch);
+  return root;
+};
+
 const renderSports = (card) => {
+  if (card && card.kind === "xi") {
+    const boards = card.boards || [card];
+    if (boards.length === 1) return renderSquad(boards[0]);
+    const wrap = document.createElement("div");
+    boards.forEach((board) => wrap.appendChild(renderSquad(board)));
+    return wrap;
+  }
   if (card && card.kind === "standing") return renderStanding(card);
   const root = document.createElement("div");
   root.className = "match-board";
@@ -836,6 +874,8 @@ const generateEchatResponse = async (incomingMsgDiv, conversationId, sentMessage
       if (data.sports && data.sports.kind === "standing") {
         incomingMsgDiv.classList.add("has-standings");
         incomingMsgDiv.appendChild(renderSports(data.sports));
+      } else if (data.sports && data.sports.kind === "xi") {
+        msgElement.appendChild(renderSports(data.sports));
       }
       const sportsPhoto = renderPortrait(data.portrait);
       if (sportsPhoto) msgElement.appendChild(sportsPhoto);

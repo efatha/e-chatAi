@@ -801,6 +801,40 @@ body{
   color: #bdbdc2;
   font-size: 0.78rem;
 }
+.xi-title{
+  margin: 8px 0 0;
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.xi-board{
+  position: relative;
+  width: min(100%, 300px);
+  height: 340px;
+  margin-top: 10px;
+  border-radius: 16px;
+  background: #143221;
+  overflow: hidden;
+}
+.xi-player{
+  position: absolute;
+  width: 72px;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+.xi-player img{
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #0d2418;
+}
+.xi-player span{
+  display: block;
+  color: #fff;
+  font-size: 0.66rem;
+  line-height: 1.15;
+}
 .sports-portrait {
   margin: 10px 0 0;
 }
