@@ -461,13 +461,45 @@ const renderSquad = (card) => {
     const y = Math.min(0.92, Math.max(0.08, Number(player.y) || 0.5));
     spot.style.left = `${x * 100}%`;
     spot.style.top = `${y * 100}%`;
-    const image = document.createElement("img");
-    image.src = `/chat-image?src=${encodeURIComponent(player.image || "")}`;
-    image.alt = player.name || "";
-    image.addEventListener("error", () => image.remove());
+    const face = document.createElement("div");
+    face.className = "xi-face";
+    const missing = document.createElement("span");
+    missing.className = "xi-missing";
+    missing.innerHTML = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#3a3a3a"/><circle cx="20" cy="15" r="6" fill="#bdbdbd"/><path d="M7 36c2.2-8 6.8-11 13-11s10.8 3 13 11" fill="#bdbdbd"/></svg>`;
+    face.appendChild(missing);
+    if (player.image) {
+      const image = document.createElement("img");
+      image.alt = "";
+      const dropPhoto = () => image.remove();
+      image.addEventListener("error", dropPhoto);
+      image.addEventListener("load", () => {
+        if (!image.naturalWidth) {
+          dropPhoto();
+          return;
+        }
+        try {
+          const sample = document.createElement("canvas");
+          sample.width = 8;
+          sample.height = 8;
+          const ctx = sample.getContext("2d");
+          ctx.drawImage(image, 0, 0, 8, 8);
+          const pixels = ctx.getImageData(0, 0, 8, 8).data;
+          let visible = 0;
+          for (let i = 3; i < pixels.length; i += 4) {
+            if (pixels[i] > 24) visible += 1;
+          }
+          if (visible < 8) dropPhoto();
+        } catch (err) {
+          /* a readable photo stays on top of the icon */
+        }
+      });
+      image.src = `/chat-image?src=${encodeURIComponent(player.image)}`;
+      face.appendChild(image);
+    }
     const name = document.createElement("span");
-    name.textContent = player.name || "";
-    spot.append(image, name);
+    const shirt = player.shirt ? `${player.shirt} ` : "";
+    name.textContent = `${shirt}${player.name || ""}`.trim();
+    spot.append(face, name);
     pitch.appendChild(spot);
   });
   root.appendChild(pitch);

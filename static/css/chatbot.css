@@ -822,12 +822,27 @@ body{
   transform: translate(-50%, -50%);
   text-align: center;
 }
-.xi-player img{
+.xi-face{
+  position: relative;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto;
+}
+.xi-player img,
+.xi-missing{
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 40px;
   height: 40px;
   border-radius: 50%;
   object-fit: cover;
-  background: #0d2418;
+  background: #3a3a3a;
+}
+.xi-missing svg{
+  display: block;
+  width: 40px;
+  height: 40px;
 }
 .xi-player span{
   display: block;
