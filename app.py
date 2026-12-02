@@ -171,6 +171,7 @@ _IMAGE_HOSTS = (
     ".content.ces.ncsu.edu",
     ".pexels.com",
     ".ytimg.com",
+    ".fotmob.com",
 )
 
 
@@ -195,6 +196,8 @@ def chat_image():
                     if "pexels" in host
                     else "https://www.google.com/"
                     if "google" in host or "gstatic" in host
+                    else "https://www.fotmob.com/"
+                    if "fotmob" in host
                     else "https://www.bing.com/"
                 ),
             },
