@@ -1245,7 +1245,7 @@ def _match_card(title, events):
 
 def _board_line(item):
     home, away = _sides(item.get("title") or "")
-    names = f"{_hi(home)}{_flag(home)} vs{_flag(away)} {_hi(away)}" if away and away != "the opponent" else _hi(home)
+    names = f"{_hi(home)}{_crest(home, item.get('home_logo'))} vs{_crest(away, item.get('away_logo'))} {_hi(away)}" if away and away != "the opponent" else _hi(home)
     if item.get("finished") and item.get("home_score") not in (None, ""):
         return _result_phrase(item)[:-1] + (f" at {_hi(item['time'])} Africa/Kampala." if item.get("time") else ".")
     if item.get("live") and item.get("score"):
@@ -3164,8 +3164,8 @@ def _read_event(raw, item):
         "away_score": away_score,
         "finished": status == "STATUS_FULL_TIME",
         "score": f"{home_score}–{away_score}" if home_score not in (None, "") and away_score not in (None, "") else "",
-        "home_logo": (home.get("team") or {}).get("logo") or "",
-        "away_logo": (away.get("team") or {}).get("logo") or "",
+        "home_logo": _logo_href(home.get("team") or {}),
+        "away_logo": _logo_href(away.get("team") or {}),
         "id": raw.get("id") or "",
         "espn_league": item.get("league") or "",
         "link": f"https://www.espn.com/soccer/team/_/id/{item['id']}",
@@ -3294,11 +3294,24 @@ def _team_badge(name):
     return _BADGES[key]
 
 
-def _flag(name):
-    src = _team_badge(name)
-    if not src:
+def _logo_href(team):
+    if not isinstance(team, dict):
         return ""
-    return f" ![{name}]({src.replace(')', '%29')})"
+    logo = team.get("logo") or ""
+    if isinstance(logo, str) and logo.startswith("https://"):
+        return logo
+    for mark in team.get("logos") or []:
+        href = (mark or {}).get("href") or ""
+        if str(href).startswith("https://"):
+            return href
+    return ""
+
+
+def _crest(name, src=""):
+    picture = src if str(src).startswith("https://") else _team_badge(name)
+    if not picture:
+        return ""
+    return f" ![{name}]({picture.replace(')', '%29')})"
 
 
 def _sides(title):
@@ -3393,6 +3406,8 @@ def _espn_next(name):
         "link": f"https://www.espn.com/soccer/team/_/id/{item['id']}",
         "id": raw.get("id") or "",
         "espn_league": item.get("league") or "",
+        "home_logo": _logo_href(home.get("team") or {}),
+        "away_logo": _logo_href(away.get("team") or {}),
         "names": [part for part in names if part],
     }
     team = {"name": item.get("displayName") or query, "league": league}
@@ -3495,7 +3510,7 @@ def _event_line(event, result=False):
     when = event["date"] or "an unpublished date"
     home, away = _sides(event.get("title") or "")
     if away and away != "the opponent":
-        names = f"{_hi(home)}{_flag(home)} vs{_flag(away)} {_hi(away)}"
+        names = f"{_hi(home)}{_crest(home, event.get('home_logo'))} vs{_crest(away, event.get('away_logo'))} {_hi(away)}"
     else:
         names = _hi(event.get("title"))
     clock = f" at {_hi(event['time'])}" if event.get("time") else ""
