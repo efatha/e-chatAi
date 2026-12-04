@@ -415,10 +415,19 @@ def _lineup_answer(text, focus):
 
 def _team_key(name):
     plain = _plain(name)
+    plain = plain.replace("munchen", "munich").replace("nurnberg", "nuremberg").replace("koln", "cologne")
+    plain = re.sub(r"\b(fc|cf|ac|sc|sv)\b", " ", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
     mapped = _plain(_ALIASES.get(plain, name))
+    mapped = mapped.replace("munchen", "munich")
     if plain in {"congo dr", "dr congo", "drc"} or mapped in {"dr congo", "drc"}:
         return "dr congo"
-    return mapped or plain
+    return plain or mapped
+
+
+def _same_team(left, right):
+    one, other = _team_key(left), _team_key(right)
+    return bool(one and other and (one == other or one in other or other in one))
 
 
 def _with_boards(result, lines, team_name):
@@ -426,12 +435,12 @@ def _with_boards(result, lines, team_name):
     label = ""
     for line in lines:
         side = line.split(":", 1)[0].strip()
-        if side and _team_key(side) == wanted:
+        if side and _same_team(side, team_name):
             label = side
             break
     squad = _squad_list(f"players of {label or team_name}") if (label or team_name) else None
     card = (squad or {}).get("card")
-    if card and (not wanted or wanted in _team_key(card.get("title") or "") or _team_key(card.get("title") or "") in wanted):
+    if card and (not wanted or _same_team(card.get("title") or "", team_name)):
         result["card"] = card
     return result
 
@@ -545,11 +554,10 @@ def _espn_xi(team_name):
         rosters = page.json().get("rosters") or []
     except (requests.RequestException, ValueError):
         return None
-    wanted = _team_key(team.get("name") or team_name)
     players = []
     for side in rosters:
         label = ((side.get("team") or {}).get("displayName") or "")
-        if _team_key(label) != wanted:
+        if not _same_team(label, team.get("name") or team_name):
             continue
         starters = [player for player in (side.get("roster") or []) if player.get("starter")][:11]
         for index, player in enumerate(starters):
