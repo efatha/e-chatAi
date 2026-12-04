@@ -1689,8 +1689,22 @@ def _fixture_answer(text):
 
 
 def _player_profile(text):
-    name = _person_name(text)
-    player = _player(name) if name else None
+    name = _person_name(text) or _subject(text)
+    if not name:
+        return None
+    from agents.knowledge_agent import _wiki_who
+    wiki = _wiki_who(name) or {}
+    wiki_title = wiki.get("person") or ""
+    wiki_sentence = (wiki.get("text") or "").strip()
+    player = _player(name)
+    if wiki_title and (not player or _plain(player.get("strPlayer") or "") != _plain(wiki_title)):
+        named = _player(wiki_title)
+        if named:
+            player = named
+    if player:
+        sport = _plain(player.get("strSport") or "")
+        if sport and sport not in {"soccer", "football"}:
+            player = None
     if not player:
         return None
     born = player.get("dateBorn") or ""
@@ -1706,15 +1720,14 @@ def _player_profile(text):
         bits.append(f"Birthplace listed: {player['strBirthLocation']}.")
     if age is not None:
         bits.append(f"Age on today's date in Africa/Kampala: {age}, from a birth date of {born}.")
-    description = re.sub(r"\s+", " ", player.get("strDescriptionEN") or "").strip()
-    if description:
-        bits.append(description[:500])
-    shown = player.get("strPlayer") or name
-    portrait = _portrait(player.get("strCutout") or player.get("strThumb"), shown, player.get("strTeam") or "")
+    shown = player.get("strPlayer") or wiki_title or name
+    opening = wiki_sentence if wiki_sentence else ""
+    body = " ".join(bits)
     result = {
-        "text": " ".join(bits) + "\n\nSource: TheSportsDB player record, retrieved for this answer.",
-        "focus": {"person": shown, "team": player.get("strTeam") or ""},
+        "text": (opening + "\n\n" if opening else "") + body + "\n\nSource: English Wikipedia and TheSportsDB player record, retrieved for this answer.",
+        "focus": {"person": shown, "kind": "person", "team": player.get("strTeam") or ""},
     }
+    portrait = _portrait(player.get("strCutout") or player.get("strThumb"), shown, player.get("strTeam") or player.get("strTeam2") or "")
     if portrait:
         result["portrait"] = portrait
     return result
