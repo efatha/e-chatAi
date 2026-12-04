@@ -43,6 +43,11 @@ _ALIASES = {
     "democratic republic of the congo": "DR Congo",
     "man utd": "Manchester United",
     "man united": "Manchester United",
+    "congo brazza": "Congo",
+    "congo brazzaville": "Congo",
+    "congo brazaville": "Congo",
+    "republic of the congo": "Congo",
+    "republic of congo": "Congo",
 }
 _SQUAD_ASK = re.compile(
     r"\b(?:11|eleven)\b.{0,40}\b(?:start\w*|players?)\b"
@@ -3062,6 +3067,15 @@ def _get(path, params):
         return {}
 
 
+def _national_side(asked, shown):
+    """DR Congo and the Republic of the Congo are different teams."""
+    left, right = _plain(asked), _plain(shown)
+    dr = {"dr congo", "drc", "congo dr"}
+    if left in dr or right in dr:
+        return left in dr and right in dr
+    return left == right
+
+
 def _espn_pick(name):
     query = _ALIASES.get(_plain(name), name)
     try:
@@ -3078,10 +3092,11 @@ def _espn_pick(name):
         ]
     except (requests.RequestException, ValueError):
         return None
-    wanted = _plain(query)
     for item in items:
-        if wanted == _plain(item.get("displayName") or ""):
+        if _national_side(query, item.get("displayName") or ""):
             return item
+    if _plain(query) == "congo":
+        return None
     return items[0] if items else None
 
 
@@ -3239,29 +3254,43 @@ def _club_key(name):
     return re.sub(r"\s+", " ", text).strip()
 
 
+_BADGE_QUERY = {
+    "congo dr": "DR Congo",
+    "dr congo": "DR Congo",
+    "drc": "DR Congo",
+}
+
+
 def _team_badge(name):
     """The club crest published for this team name."""
-    key = _club_key(name)
+    query = _BADGE_QUERY.get(_club_key(name), name)
+    key = _club_key(query)
     if not key:
         return ""
     if key in _BADGES:
         return _BADGES[key]
     badge = ""
-    queries = [name]
-    if key != _plain(name):
+    queries = [query]
+    if key != _plain(query):
         queries.append(key)
-    for query in queries:
-        for team in _get("searchteams.php", {"t": query}).get("teams") or []:
+    exact = ""
+    loose = ""
+    for attempt in queries:
+        for team in _get("searchteams.php", {"t": attempt}).get("teams") or []:
             if (team.get("strSport") or "Soccer") not in {"Soccer", "Football", ""}:
                 continue
             listed = _club_key(team.get("strTeam") or "")
-            if listed == key or key in listed or listed in key:
-                badge = team.get("strBadge") or team.get("strTeamBadge") or ""
-                if badge:
-                    break
-        if badge:
+            picture = team.get("strBadge") or team.get("strTeamBadge") or ""
+            if not picture.startswith("https://"):
+                continue
+            if listed == key:
+                exact = picture
+                break
+            if not loose and (key in listed or (listed in key and " dr" not in f" {key} ")):
+                loose = picture
+        if exact:
             break
-    _BADGES[key] = badge if str(badge).startswith("https://") else ""
+    _BADGES[key] = exact or loose
     return _BADGES[key]
 
 
@@ -3317,21 +3346,10 @@ def _next_fixture(name):
 
 
 def _espn_next(name):
+    item = _espn_pick(name)
+    if not item:
+        return None
     query = _ALIASES.get(_plain(name), name)
-    try:
-        found = requests.get(
-            "https://site.web.api.espn.com/apis/common/v3/search",
-            params={"query": query, "limit": 5, "type": "team"},
-            headers=_HEADERS,
-            timeout=12,
-        )
-        found.raise_for_status()
-        items = [item for item in (found.json().get("items") or []) if item.get("sport") == "soccer" and item.get("league") and item.get("id")]
-    except (requests.RequestException, ValueError):
-        return None
-    if not items:
-        return None
-    item = items[0]
     try:
         page = requests.get(
             f"https://site.api.espn.com/apis/site/v2/sports/soccer/{item['league']}/teams/{item['id']}",
