@@ -52,6 +52,17 @@ def configure(trained_knowledge, word_meanings):
 def _remembered_focus(text, focus, conversation):
     """Use the saved subject, or the last weather or fact answer in this chat."""
     found = dict(focus or {})
+    if not found.get("place"):
+        place = _place_from_weather(conversation)
+        if place:
+            found["place"] = place
+            found["kind"] = found.get("kind") or "weather"
+    if not found.get("person") and _recent_topic(conversation) not in {"sport", "weather", "ranking"}:
+        person = _person_from_chat(conversation)
+        if person:
+            found["person"] = person
+            found["kind"] = "person"
+            found["topic"] = person
     if found.get("place") or found.get("person") or found.get("topic"):
         return found
     for item in reversed(conversation or []):
@@ -76,8 +87,13 @@ def _reuse_subject(text, focus, conversation=None):
     weekday = re.fullmatch(r"(?:what about |and )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)", lowered)
     if weekday and _recent_topic(conversation) == "sport" and _followed_best_matches(conversation, lowered):
         return f"best matches {weekday.group(1)}"
-    if lowered in {"and tomorrow", "tomorrow", "what about tomorrow", "and today", "today", "what about today"}:
-        if _recent_topic(conversation) == "sport":
+    if lowered in {"and tomorrow", "tomorrow", "what about tomorrow", "and today", "today", "what about today"} or lowered in {"and tonight", "tonight"}:
+        when = "tomorrow" if "tomorrow" in lowered else "tonight" if "tonight" in lowered else "today"
+        if _recent_topic(conversation) == "weather":
+            place = (focus or {}).get("place")
+            if place:
+                return f"what is the weather {when} in {place}"
+        if lowered not in {"and tonight", "tonight"} and _recent_topic(conversation) == "sport":
             when = "tomorrow" if "tomorrow" in lowered else "today"
             if _followed_best_matches(conversation, lowered):
                 return f"best matches {when}"
@@ -160,7 +176,7 @@ def _recent_topic(conversation):
         content = str(item.get("content") or "").lower()
         if not content:
             continue
-        if "°c" in content or "overcast" in content or "open-meteo" in content:
+        if "°c" in content or "overcast" in content or "open-meteo" in content or "current hour" in content or "last reading" in content:
             return "weather"
         if "world ranking" in content or "fifa world ranking" in content:
             return "ranking"
@@ -168,6 +184,7 @@ def _recent_topic(conversation):
             "football fixtures", "fixtures listed", "is scheduled for", "is listed for",
             "football match", "listed as live", "listed match", "espn team",
             "thesportsdb", "finished ", "not listed to play", "starting 11",
+            "top matches", "last starting", "fotmob",
         )):
             return "sport"
     return ""
@@ -178,6 +195,77 @@ def _recent_mentions(conversation, word):
         if word in str(item.get("content") or "").lower():
             return True
     return False
+
+
+def _weather_hour_reply(text, conversation):
+    """A follow-up about the current hour stays on the weather reading just given."""
+    if not re.search(r"\b(current hour|last reading)\b", text or "", re.IGNORECASE):
+        return ""
+    if _recent_topic(conversation) != "weather":
+        return ""
+    for item in reversed(conversation or []):
+        if item.get("role") not in (None, "assistant"):
+            continue
+        content = str(item.get("content") or "")
+        current = re.search(r"current hour, ([^.]+)", content, re.IGNORECASE)
+        if current:
+            return f"Yes. That reading is the current hour, {current.group(1).strip()}."
+        last = re.search(r"last reading, ([^.]+)", content, re.IGNORECASE)
+        if last:
+            return f"No. That was the last reading, {last.group(1).strip()}, not the current hour."
+        if content.strip():
+            return ""
+    return ""
+
+
+def _place_from_weather(conversation):
+    """The city in the latest weather sentence, before the temperature."""
+    for item in reversed(conversation or []):
+        if item.get("role") not in (None, "assistant"):
+            continue
+        content = str(item.get("content") or "")
+        match = re.search(r"([A-Z][^.]{2,60}?) is -?\d+\s*°C", content)
+        if match:
+            return match.group(1).split(",")[0].strip()
+        if content.strip():
+            return ""
+    return ""
+
+
+def _person_from_chat(conversation):
+    """The last person the user asked about by name."""
+    for item in reversed(conversation or []):
+        if item.get("role") not in (None, "user"):
+            continue
+        content = str(item.get("content") or "")
+        match = re.search(
+            r"\bwho is ([A-Z][\w'’.-]+(?:\s+[A-Z][\w'’.-]+){0,3})",
+            content,
+        )
+        if match and match.group(1).lower() not in {"he", "she", "that"}:
+            return match.group(1)
+    return ""
+
+
+def _book_stand_in(text):
+    """A missing live fact stays a refusal. A book passage is not a substitute."""
+    if re.search(r"\b(who will win|prediction)\b", text or "", re.IGNORECASE) or (
+        re.search(r"\bchances\b", text or "", re.IGNORECASE) and re.search(r"\b(win|match|beat)\b", text or "", re.IGNORECASE)
+    ):
+        return "That would be a prediction, not a result. I won't name a winner or a probability as a fact."
+    if re.search(r"\b(injur\w*|suspended|doubtful)\b", text or "", re.IGNORECASE):
+        return "I don't have a confirmed injury, suspension, or return date for that, so I won't invent one."
+    if re.search(r"\b(transfer|sign next|negotiat)\b", text or "", re.IGNORECASE):
+        return "I don't have a confirmed transfer for that, so I won't invent one."
+    if re.search(r"\bwhat did\b.+\bsay\b", text or "", re.IGNORECASE) or (
+        re.search(r"\b(quote|quoted)\b", text or "", re.IGNORECASE) and re.search(r"\b(player|manager|coach|team)\b", text or "", re.IGNORECASE)
+    ):
+        return "I don't have a confirmed quote for that, so I won't invent one."
+    if re.search(r"\b(line-?up|starting 11|starting eleven|squad|roster)\b", text or "", re.IGNORECASE) or (
+        re.search(r"\bplayers?\b", text or "", re.IGNORECASE) and re.search(r"\b(today|tomorrow|team|club|arsenal|liverpool|chelsea|manchester|barcelona|madrid|congo|city|united)\b", text or "", re.IGNORECASE)
+    ):
+        return "I couldn't find that lineup, so I won't use a book passage in its place."
+    return ""
 
 
 def _capital_place(text):
@@ -404,7 +492,7 @@ def answer_question(
             if translated.get("card"):
                 result["translation"] = translated["card"]
             return result
-        weather = weather_reply(text)
+        weather = weather_reply(text, (focus or {}).get("place") or "")
         if weather:
             result = {
                 "response": _with_name(weather["text"], username),
@@ -418,6 +506,14 @@ def answer_question(
                     "kind": "weather",
                 }
             return result
+        hour = _weather_hour_reply(text, conversation)
+        if hour:
+            return {
+                "response": _with_name(hour, username),
+                "source": "knowledge",
+                "provider": "open-meteo",
+                "focus": focus,
+            }
         remembered_reply = personal_context(text, history, remembered)
         if remembered_reply:
             return {
@@ -565,6 +661,9 @@ def answer_question(
             return explained
 
     if text and not has_file and _book_first(text):
+        held = _book_stand_in(text)
+        if held:
+            return {"response": _with_name(held, username), "source": "knowledge", "provider": "local"}
         from_books = book_agent().answer(text)
         if from_books:
             from_books["response"] = _with_name(from_books["response"], username)
@@ -636,6 +735,9 @@ def answer_question(
             if listed.get("images"):
                 result["commons"] = listed["images"]
             return result
+        held = _book_stand_in(text)
+        if held:
+            return {"response": _with_name(held, username), "source": "knowledge", "provider": "local"}
         from_books = book_agent().answer(text)
         if from_books:
             reply = from_books["response"]
