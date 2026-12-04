@@ -99,6 +99,19 @@ def _reuse_subject(text, focus, conversation=None):
                 return f"best matches {when}"
             return f"what football matches are listed {when}"
     about = re.fullmatch(r"(?:what about|and) (.+)", lowered)
+    honour_year = re.fullmatch(r"(?:what about |and )?(?:in )?((?:19|20)\d{2}|last year)", lowered)
+    if honour_year or (about and re.fullmatch(r"(?:in )?((?:19|20)\d{2}|last year)", about.group(1))):
+        raw_year = honour_year.group(1) if honour_year else about.group(1).replace("in ", "")
+        year = str(date.today().year - 1) if raw_year == "last year" else raw_year
+        honour = _last_honour(conversation)
+        if honour == "host":
+            return f"which country hosted AFCON in {year}"
+        if honour == "winner":
+            return f"who won AFCON in {year}"
+        if honour == "africa-award":
+            return f"who won the African Footballer of the Year in {year}"
+        if honour == "world-award":
+            return f"who won the Ballon d'Or in {year}"
     if about and (_recent_topic(conversation) == "sport" or (focus or {}).get("team")):
         return f"when is {about.group(1).strip()} playing"
     if about and (focus or {}).get("kind") == "afcon-standing":
@@ -265,6 +278,26 @@ def _book_stand_in(text):
         re.search(r"\bplayers?\b", text or "", re.IGNORECASE) and re.search(r"\b(today|tomorrow|team|club|arsenal|liverpool|chelsea|manchester|barcelona|madrid|congo|city|united)\b", text or "", re.IGNORECASE)
     ):
         return "I couldn't find that lineup, so I won't use a book passage in its place."
+    return ""
+
+
+def _last_honour(conversation):
+    """The award or AFCON question the previous answer belonged to."""
+    for item in reversed(conversation or []):
+        if item.get("role") not in (None, "assistant"):
+            continue
+        content = str(item.get("content") or "").lower()
+        if not content:
+            continue
+        if "african footballer of the year" in content:
+            return "africa-award"
+        if "ballon d'or" in content:
+            return "world-award"
+        if "hosted" in content and "africa cup" in content:
+            return "host"
+        if "africa cup of nations" in content or "afcon" in content:
+            return "winner" if "won" in content or "champion" in content else "host"
+        return ""
     return ""
 
 
