@@ -572,6 +572,8 @@ def answer_question(
                 result["focus"] = {**focus, **sport["focus"]}
             else:
                 result["focus"] = {**focus, "kind": "sport"}
+            if sport.get("gallery"):
+                result["commons"] = sport["gallery"]
             if sport.get("card"):
                 result["sports"] = sport["card"]
             if sport.get("portrait"):
