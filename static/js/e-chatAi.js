@@ -335,6 +335,25 @@ const renderVideo = (video) => {
 };
 
 const renderCommons = (photo) => {
+  if (photo && photo.kind === "trophy") {
+    const figure = document.createElement("figure");
+    figure.className = "honour-card " + (photo.tone === "green" ? "honour-green" : "honour-gold");
+    const plate = document.createElement("div");
+    plate.className = "honour-plate";
+    const cup = document.createElement("span");
+    cup.className = "honour-cup";
+    cup.textContent = "🏆";
+    const name = document.createElement("strong");
+    name.textContent = photo.title || photo.creator || "";
+    const award = document.createElement("em");
+    award.textContent = photo.award || "";
+    plate.append(cup, name, award);
+    figure.appendChild(plate);
+    const caption = document.createElement("figcaption");
+    caption.textContent = (photo.creator || photo.title || "") + " · e-chat";
+    figure.appendChild(caption);
+    return figure;
+  }
   const figure = document.createElement("figure");
   figure.className = "commons-photo";
   const image = document.createElement("img");
@@ -586,15 +605,33 @@ const paintDefinition = (text) => {
     `${lead}<span class="def-lead">- ${body}</span>`);
 };
 
+const SEARCH_NOTE = "e-chat search";
+
+const peelSearchNote = (text) => {
+  const raw = String(text || "").replace(/`e-chat search`/g, SEARCH_NOTE);
+  const at = raw.lastIndexOf(SEARCH_NOTE);
+  if (at < 0) return { body: raw, note: "" };
+  return { body: raw.slice(0, at).replace(/\s+$/, ""), note: SEARCH_NOTE };
+};
+
+const appendSearchNote = (host, note) => {
+  if (!note || !host) return;
+  const line = document.createElement("p");
+  line.className = "search-note";
+  line.textContent = note;
+  host.appendChild(line);
+};
+
 const renderStoredMessage = (item) => {
   if (!item || !["user", "assistant"].includes(item.role)) return;
   const classes = item.role === "user" ? "user-message" : "bot-message";
   const avatar = item.role === "assistant"
     ? '<img class="bot-avatar" src="/static/images/artificial-intelligence.gif" alt="">'
     : "";
-  const body = /\[[^\]]+\]\(https?:\/\//.test(String(item.content || ""))
-    ? highlightMarks(formatMarked(String(item.content || "")))
-    : highlightMarks(paintDefinition(item.content || ""));
+  const peeled = peelSearchNote(item.content || "");
+  const body = /\[[^\]]+\]\(https?:\/\//.test(peeled.body)
+    ? highlightMarks(formatMarked(peeled.body))
+    : highlightMarks(paintDefinition(peeled.body));
   const element = createMsgElement(
     `${avatar}<div class="message-text">${body}</div>`,
     classes
@@ -616,6 +653,7 @@ const renderStoredMessage = (item) => {
     if (photo.place === "top") host.prepend(figure);
     else host.appendChild(figure);
   });
+  appendSearchNote(element.querySelector(".message-text"), peeled.note);
   if (item.translation) element.querySelector(".message-text").appendChild(renderTranslation(item.translation));
   if (item.sports && item.sports.kind === "standing") {
     element.classList.add("has-standings");
@@ -877,23 +915,25 @@ const generateEchatResponse = async (incomingMsgDiv, conversationId, sentMessage
 
     if (data.response) {
       msgElement.classList.remove("backend-error");
-      const hasCode = /```[a-zA-Z0-9+#]*\n[\s\S]*?```/.test(data.response);
-      const hasMarks = /\*[^*\n]+\*/.test(data.response) || /_[^_\n]+_/.test(data.response) || /\bp\. \d+/.test(data.response) || /\[[^\]]+\]\(https?:\/\//.test(data.response);
+      const peeled = peelSearchNote(data.response);
+      const replyText = peeled.body;
+      const hasCode = /```[a-zA-Z0-9+#]*\n[\s\S]*?```/.test(replyText);
+      const hasMarks = /\*[^*\n]+\*/.test(replyText) || /_[^_\n]+_/.test(replyText) || /\bp\. \d+/.test(replyText) || /\[[^\]]+\]\(https?:\/\//.test(replyText);
       if (hasCode) {
         const blocks = [];
-        msgElement.innerHTML = highlightMarks(renderReply(data.response, blocks));
+        msgElement.innerHTML = highlightMarks(renderReply(replyText, blocks));
         msgElement.style.backgroundColor = "";
         msgElement.style.color = "";
         msgElement.style.padding = "";
         wireCopyButtons(msgElement, blocks);
       } else if (hasMarks) {
-        msgElement.innerHTML = highlightMarks(formatMarked(data.response));
+        msgElement.innerHTML = highlightMarks(formatMarked(replyText));
         if (data.source === "independent") {
           msgElement.style.backgroundColor = "#397d92";
           msgElement.style.color = "#fff8f2";
         }
       } else {
-        msgElement.innerHTML = highlightMarks(paintDefinition(data.response));
+        msgElement.innerHTML = highlightMarks(paintDefinition(replyText));
         if (data.source === "independent") {
           msgElement.style.backgroundColor = "#397d92";
           msgElement.style.color = "#fff8f2";
@@ -924,6 +964,7 @@ const generateEchatResponse = async (incomingMsgDiv, conversationId, sentMessage
         if (photo.place === "top") msgElement.prepend(figure);
         else msgElement.appendChild(figure);
       });
+      appendSearchNote(msgElement, peeled.note);
       if (typeof data.portrait === "string" && data.portrait) {
         const photo = document.createElement("img");
         photo.className = "creator-photo";

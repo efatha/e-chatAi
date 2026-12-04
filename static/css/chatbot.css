@@ -963,6 +963,52 @@ body{
 .commons-photo figcaption a {
   color: inherit;
 }
+.honour-card {
+  margin: 10px 0 0;
+  max-width: 100%;
+}
+.honour-plate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 168px;
+  padding: 18px 16px;
+  border-radius: 16px;
+  text-align: center;
+  color: #fff8e8;
+}
+.honour-gold .honour-plate {
+  background: linear-gradient(145deg, #ffb703 0%, #fb8500 42%, #e85d04 100%);
+  box-shadow: inset 0 0 0 2px rgba(255, 244, 214, 0.45);
+}
+.honour-green .honour-plate {
+  background: linear-gradient(145deg, #2dc653 0%, #1b8a3a 48%, #0b6e4f 100%);
+  box-shadow: inset 0 0 0 2px rgba(210, 255, 214, 0.35);
+}
+.honour-cup {
+  font-size: 54px;
+  line-height: 1;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.25));
+}
+.honour-plate strong {
+  font-size: 22px;
+  letter-spacing: 0.2px;
+}
+.honour-plate em {
+  font-style: normal;
+  font-size: 13px;
+  opacity: 0.92;
+}
+.honour-card figcaption {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.search-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
 .chat-video {
   margin: 10px 0 0;
   max-width: 320px;

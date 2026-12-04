@@ -1913,10 +1913,23 @@ def _afcon_hosts(text, rows):
     }
 
 
-_SEARCH = "`e-chat search`"
+_SEARCH = "e-chat search"
 
 
-def _noted(text, focus, portrait=None):
+def _winner_card(name, label, tone):
+    return {
+        "kind": "trophy",
+        "title": name,
+        "creator": name,
+        "license": "e-chat",
+        "award": label,
+        "tone": tone,
+        "thumbnail": "",
+        "page": "",
+    }
+
+
+def _noted(text, focus, portrait=None, card=None):
     result = {"text": text.rstrip() + "\n\n" + _SEARCH, "focus": focus}
     if portrait:
         result["gallery"] = [{
@@ -1926,15 +1939,67 @@ def _noted(text, focus, portrait=None):
             "creator": portrait.get("caption") or "",
             "license": "e-chat",
         }]
+    elif card:
+        result["gallery"] = [card]
     return result
 
 
+_CUP_WORDS = ("trophy", "cup", "ballon", "celebrat", "lifting", "champion", "podium")
+_SKIP_PHOTO = ("stadium", "arena", "kit ", "kit_", "flag of", "map", "logo", "mascot", " v ", "_v_")
+
+
 def _award_photo(name, year, award):
-    """The photograph on the award page for that year."""
-    return _page_photo(f"{year} {award}", name)
+    """A trophy or ceremony photo for that award, never a match action shot."""
+    return _scene_photo([f"{year} {award}", name], name)
 
 
-def _commons_photo(query, caption):
+def _scene_photo(titles, caption):
+    """The first celebration or trophy file on these pages. Stadiums and match kits are skipped."""
+    for title in titles:
+        photo = _matching_photo(title, caption)
+        if photo:
+            return photo
+    return None
+
+
+def _matching_photo(title, caption):
+    try:
+        response = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "titles": title,
+                "prop": "images",
+                "imlimit": 40,
+                "redirects": 1,
+                "format": "json",
+            },
+            headers=_HEADERS,
+            timeout=12,
+        )
+        response.raise_for_status()
+        pages = (response.json().get("query") or {}).get("pages") or {}
+        body = next(iter(pages.values()))
+    except (requests.RequestException, ValueError, StopIteration):
+        return None
+    names = []
+    for image in body.get("images") or []:
+        name = image.get("title") or ""
+        low = name.lower()
+        if not low.endswith((".jpg", ".jpeg", ".webp")):
+            continue
+        if any(word in low for word in _SKIP_PHOTO):
+            continue
+        if any(word in low for word in _CUP_WORDS):
+            names.append(name)
+    for name in names:
+        photo = _page_photo(name, caption)
+        if photo:
+            return photo
+    return None
+
+
+def _commons_photo(query, caption, needed=()):
     try:
         response = requests.get(
             "https://commons.wikimedia.org/w/api.php",
@@ -1958,11 +2023,15 @@ def _commons_photo(query, caption):
         return None
     for page in pages.values():
         title = (page.get("title") or "").lower()
+        if any(word in title for word in _SKIP_PHOTO):
+            continue
         if "ballon" not in title and "trophy" not in title and "cup" not in title and "award" not in title:
+            continue
+        if needed and not any(word in title for word in needed):
             continue
         info = (page.get("imageinfo") or [{}])[0]
         src = info.get("thumburl") or info.get("url") or ""
-        if src:
+        if src and not src.lower().split("?")[0].endswith(".png"):
             return _portrait(src, caption, caption)
     return None
 
@@ -1987,18 +2056,14 @@ def _page_photo(title, caption, required=()):
 
 def _cup_photo(name, year=None):
     query = f"{name} {year or ''} Africa Cup of Nations trophy".strip()
-    found = _commons_photo(query, name)
+    needed = tuple(part.lower() for part in (name or "").split() if len(part) > 2)
+    found = _commons_photo(query, name, needed)
     if found:
         return found
     titles = []
     if year:
         titles.extend([f"{year} Africa Cup of Nations final", f"{year} Africa Cup of Nations"])
-    titles.append("Africa Cup of Nations trophy")
-    for title in titles:
-        photo = _page_photo(title, name or "Africa Cup of Nations")
-        if photo:
-            return photo
-    return None
+    return _scene_photo(titles, name or "Africa Cup of Nations")
 
 
 def _afcon_titles(text, rows):
@@ -2049,9 +2114,10 @@ def _afcon_titles(text, rows):
         return _noted(f"No Africa Cup of Nations is listed for {year}, so I won't invent a winner.", {"kind": "afcon-honour", "honour": "winner"})
     row = found[-1]
     return _noted(
-        f"The {row['year']} Africa Cup of Nations was won by {row['winner']}. It was hosted by {', '.join(row['hosts'])}.",
+        f"The {row['year']} Africa Cup of Nations was won by {row['winner']} 🏆. It was hosted by {', '.join(row['hosts'])}.",
         {"kind": "afcon-honour", "honour": "winner"},
         _cup_photo(row["winner"], row["year"]),
+        _winner_card(row["winner"], f"Africa Cup of Nations {row['year']}", "green"),
     )
 
 
@@ -2079,7 +2145,12 @@ def _award_answer(text):
         if not winner:
             when = str(year) if year else "that year"
             return _noted(f"The CAF African Footballer of the Year table has no winner listed for {when}, so I won't invent one.", focus)
-        return _noted(f"{winner['name']} is the African Footballer of the Year for {winner['year']}.", focus, _award_photo(winner["name"], winner["year"], "African Footballer of the Year"))
+        return _noted(
+            f"{winner['name']} 🏆 is the African Footballer of the Year for {winner['year']}.",
+            focus,
+            _award_photo(winner["name"], winner["year"], "African Footballer of the Year"),
+            _winner_card(winner["name"], f"African Footballer of the Year {winner['year']}", "green"),
+        )
     rows = _ballon_rows()
     focus = {"kind": "afcon-honour", "honour": "world-award"}
     if listing:
@@ -2093,7 +2164,12 @@ def _award_answer(text):
     if not winner:
         when = str(year) if year else "the latest year"
         return _noted(f"The Ballon d'Or table has no winner listed for {when}, so I won't invent one.", focus)
-    return _noted(f"{winner['name']} is the Ballon d'Or winner for {winner['year']}.", focus, _award_photo(winner["name"], winner["year"], "Ballon d'Or"))
+    return _noted(
+        f"{winner['name']} 🏆 is the Ballon d'Or winner for {winner['year']}.",
+        focus,
+        _award_photo(winner["name"], winner["year"], "Ballon d'Or"),
+        _winner_card(winner["name"], f"Ballon d'Or {winner['year']}", "gold"),
+    )
 
 
 def _caf_players():
