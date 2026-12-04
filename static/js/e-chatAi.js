@@ -465,19 +465,30 @@ const renderStanding = (card) => {
 const renderSquad = (card) => {
   const root = document.createElement("div");
   root.className = "xi-set";
+  const head = document.createElement("div");
+  head.className = "xi-head";
+  if (card.logo) {
+    const logo = document.createElement("img");
+    logo.className = "xi-logo";
+    logo.alt = "";
+    logo.src = `/chat-image?src=${encodeURIComponent(card.logo)}`;
+    logo.addEventListener("error", () => logo.remove());
+    head.appendChild(logo);
+  }
   if (card.title) {
     const title = document.createElement("p");
     title.className = "xi-title";
     title.textContent = card.formation ? `${card.title}, ${card.formation}` : card.title;
-    root.appendChild(title);
+    head.appendChild(title);
   }
+  if (head.childNodes.length) root.appendChild(head);
   const pitch = document.createElement("div");
   pitch.className = "xi-board";
   (card.players || []).forEach((player) => {
     const spot = document.createElement("div");
     spot.className = "xi-player";
-    const x = Math.min(0.92, Math.max(0.08, Number(player.x) || 0.5));
-    const y = Math.min(0.92, Math.max(0.08, Number(player.y) || 0.5));
+    const x = Math.min(0.9, Math.max(0.1, Number(player.x) || 0.5));
+    const y = Math.min(0.9, Math.max(0.1, Number(player.y) || 0.5));
     spot.style.left = `${x * 100}%`;
     spot.style.top = `${y * 100}%`;
     const face = document.createElement("div");
@@ -515,10 +526,37 @@ const renderSquad = (card) => {
       image.src = `/chat-image?src=${encodeURIComponent(player.image)}`;
       face.appendChild(image);
     }
-    const name = document.createElement("span");
-    const shirt = player.shirt ? `${player.shirt} ` : "";
-    name.textContent = `${shirt}${player.name || ""}`.trim();
-    spot.append(face, name);
+    if (player.keeper) {
+      const glove = document.createElement("span");
+      glove.className = "xi-gk";
+      glove.textContent = "GK";
+      face.appendChild(glove);
+    }
+    if (player.captain) {
+      const armband = document.createElement("span");
+      armband.className = "xi-captain";
+      armband.textContent = "C";
+      face.appendChild(armband);
+    }
+    const plate = document.createElement("span");
+    plate.className = "xi-plate";
+    const label = document.createElement("strong");
+    const shirt = player.shirt ? `${player.shirt}. ` : "";
+    label.textContent = `${shirt}${player.name || ""}`.trim();
+    plate.appendChild(label);
+    if (player.country) {
+      const country = document.createElement("em");
+      if (player.flag) {
+        const flag = document.createElement("img");
+        flag.alt = "";
+        flag.src = `/chat-image?src=${encodeURIComponent(player.flag)}`;
+        flag.addEventListener("error", () => flag.remove());
+        country.appendChild(flag);
+      }
+      country.appendChild(document.createTextNode(player.country));
+      plate.appendChild(country);
+    }
+    spot.append(face, plate);
     pitch.appendChild(spot);
   });
   root.appendChild(pitch);
@@ -849,7 +887,7 @@ const renderReply = (text, blocks) => {
 const formatMarked = (text) => escapeHtml(text)
   .replace(
     /!\[([^\]\n]*)\]\((https:\/\/[^\s)"']+)\)/g,
-    '<img class="src-icon" alt="$1" src="$2">'
+    (_all, _alt, url) => `<img class="team-flag" alt="" src="/chat-image?src=${encodeURIComponent(url)}">`
   )
   .replace(
     /\[([^\]\n]+)\]\((https:\/\/[^\s)"']+)\)/g,

@@ -519,18 +519,70 @@ def _squad_list(text):
 
 
 _SLOT = {
-    "1": (0.50, 0.12),
-    "2": (0.84, 0.32),
-    "5": (0.62, 0.32),
-    "6": (0.38, 0.32),
-    "3": (0.16, 0.32),
-    "4": (0.66, 0.52),
-    "8": (0.34, 0.52),
-    "7": (0.84, 0.72),
-    "10": (0.58, 0.72),
-    "11": (0.16, 0.72),
-    "9": (0.42, 0.88),
+    "1": (0.50, 0.09),
+    "2": (0.86, 0.28),
+    "5": (0.62, 0.28),
+    "6": (0.38, 0.28),
+    "3": (0.14, 0.28),
+    "4": (0.66, 0.48),
+    "8": (0.34, 0.48),
+    "7": (0.86, 0.68),
+    "10": (0.54, 0.68),
+    "11": (0.14, 0.68),
+    "9": (0.40, 0.90),
 }
+
+
+def _roster_facts(league, team_id):
+    """Country and flag for each player on the published club roster."""
+    if not league or not team_id:
+        return {}
+    try:
+        response = requests.get(
+            f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league}/teams/{team_id}/roster",
+            headers=_HEADERS,
+            timeout=12,
+        )
+        response.raise_for_status()
+        athletes = response.json().get("athletes") or []
+    except (requests.RequestException, ValueError):
+        return {}
+    facts = {}
+    for athlete in athletes:
+        if not isinstance(athlete, dict):
+            continue
+        flag = ((athlete.get("flag") or {}).get("href") or "")
+        facts[str(athlete.get("id") or "")] = {
+            "country": athlete.get("citizenship") or "",
+            "flag": flag if str(flag).startswith("https://") else "",
+        }
+    return facts
+
+
+def _captain_name(body):
+    """The player the match report names as captain, when it names one."""
+    found = []
+
+    def walk(node, depth=0):
+        if depth > 7:
+            return
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in {"rosters", "plays", "boxscore", "standings"}:
+                    continue
+                walk(value, depth + 1)
+        elif isinstance(node, list):
+            for value in node[:20]:
+                walk(value, depth + 1)
+        elif isinstance(node, str) and "captain" in node.lower():
+            found.append(re.sub(r"<[^>]+>", " ", node))
+
+    walk(body or {})
+    match = re.search(
+        r"\bcaptain\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){0,3})",
+        " ".join(found),
+    )
+    return match.group(1).strip() if match else ""
 
 
 def _espn_xi(team_name):
@@ -551,7 +603,8 @@ def _espn_xi(team_name):
             timeout=12,
         )
         page.raise_for_status()
-        rosters = page.json().get("rosters") or []
+        body = page.json()
+        rosters = body.get("rosters") or []
     except (requests.RequestException, ValueError):
         return None
     players = []
@@ -574,10 +627,35 @@ def _espn_xi(team_name):
                 "shirt": player.get("jersey") or "",
                 "x": across,
                 "y": down,
+                "country": "",
+                "flag": "",
+                "keeper": ((player.get("position") or {}).get("abbreviation") or "") == "G",
+                "captain": False,
+                "id": str(athlete.get("id") or ""),
             })
     if not players:
         return None
+    team_id = ""
+    for side in rosters:
+        club = side.get("team") or {}
+        if _same_team(club.get("displayName") or "", team.get("name") or team_name):
+            team_id = str(club.get("id") or "")
+            break
+    facts = _roster_facts(league, team_id)
+    captain = _plain(_captain_name(body))
+    for player in players:
+        fact = facts.get(player.pop("id")) or {}
+        player["country"] = fact.get("country") or ""
+        player["flag"] = fact.get("flag") or ""
+        player["captain"] = bool(captain and _plain(player["name"]) == captain)
     shown = team.get("name") or team_name
+    logo = ""
+    for side in rosters:
+        club = side.get("team") or {}
+        if _same_team(club.get("displayName") or "", shown):
+            marks = club.get("logos") or []
+            logo = (marks[0].get("href") if marks else "") or ""
+            break
     return {
         "text": (
             f"Last starting XI for {shown}. "
@@ -586,7 +664,7 @@ def _espn_xi(team_name):
             "Source: ESPN match summary, retrieved for this answer."
         ),
         "focus": {"team": shown, "event": event_id, "espn_league": league},
-        "card": {"kind": "xi", "title": shown, "formation": "", "players": players},
+        "card": {"kind": "xi", "title": shown, "formation": "", "logo": logo, "players": players},
     }
 
 
@@ -1162,14 +1240,15 @@ def _match_card(title, events):
 
 def _board_line(item):
     home, away = _sides(item.get("title") or "")
+    names = f"{_hi(home)}{_flag(home)} vs{_flag(away)} {_hi(away)}" if away and away != "the opponent" else _hi(home)
     if item.get("finished") and item.get("home_score") not in (None, ""):
         return _result_phrase(item)[:-1] + (f" at {_hi(item['time'])} Africa/Kampala." if item.get("time") else ".")
     if item.get("live") and item.get("score"):
-        return f"{_hi(home)} vs {_hi(away)} is live at {_hi(item['score'])}."
+        return f"{names} is live at {_hi(item['score'])}."
     clock = f" at {_hi(item['time'])} Africa/Kampala" if item.get("time") else ""
     league = f", {_hi(item['league'])}" if item.get("league") else ""
     venue = f", {_hi(item['venue'])}" if item.get("venue") else ""
-    return f"{_hi(home)} vs {_hi(away)} is scheduled for {item.get('date')}{clock}{league}{venue}."
+    return f"{names} is scheduled for {item.get('date')}{clock}{league}{venue}."
 
 
 def _sportmonks_live():
@@ -3153,6 +3232,46 @@ def _result_phrase(event):
     return random.choice(patterns)
 
 
+def _club_key(name):
+    text = re.sub(r"[^a-z0-9 ]+", " ", _plain(name))
+    text = re.sub(r"\b(fc|sc|ac|cf|sv)\b", " ", text)
+    text = re.sub(r"\b\d+\b", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _team_badge(name):
+    """The club crest published for this team name."""
+    key = _club_key(name)
+    if not key:
+        return ""
+    if key in _BADGES:
+        return _BADGES[key]
+    badge = ""
+    queries = [name]
+    if key != _plain(name):
+        queries.append(key)
+    for query in queries:
+        for team in _get("searchteams.php", {"t": query}).get("teams") or []:
+            if (team.get("strSport") or "Soccer") not in {"Soccer", "Football", ""}:
+                continue
+            listed = _club_key(team.get("strTeam") or "")
+            if listed == key or key in listed or listed in key:
+                badge = team.get("strBadge") or team.get("strTeamBadge") or ""
+                if badge:
+                    break
+        if badge:
+            break
+    _BADGES[key] = badge if str(badge).startswith("https://") else ""
+    return _BADGES[key]
+
+
+def _flag(name):
+    src = _team_badge(name)
+    if not src:
+        return ""
+    return f" ![{name}]({src.replace(')', '%29')})"
+
+
 def _sides(title):
     parts = re.split(r"\s+vs\s+", title, maxsplit=1, flags=re.IGNORECASE)
     if len(parts) == 2:
@@ -3305,6 +3424,9 @@ def _team(name):
     return None
 
 
+_BADGES = {}
+
+
 def _plain(value):
     text = unicodedata.normalize("NFKD", value or "")
     return "".join(char for char in text if not unicodedata.combining(char)).lower()
@@ -3354,7 +3476,10 @@ def _event(raw):
 def _event_line(event, result=False):
     when = event["date"] or "an unpublished date"
     home, away = _sides(event.get("title") or "")
-    names = f"{_hi(home)} vs {_hi(away)}" if away else _hi(event.get("title"))
+    if away and away != "the opponent":
+        names = f"{_hi(home)}{_flag(home)} vs{_flag(away)} {_hi(away)}"
+    else:
+        names = _hi(event.get("title"))
     clock = f" at {_hi(event['time'])}" if event.get("time") else ""
     local = f" ({_hi(event['local'])})" if event.get("local") else ""
     league = f", {event['league']}" if event.get("league") else ""

@@ -173,6 +173,7 @@ _IMAGE_HOSTS = (
     ".ytimg.com",
     ".fotmob.com",
     ".espncdn.com",
+    ".thesportsdb.com",
 )
 
 
