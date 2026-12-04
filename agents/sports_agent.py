@@ -59,7 +59,7 @@ _SKIP = {
     "when", "does", "do", "is", "are", "which", "play", "playing", "fixture",
     "fixtures", "upcoming", "what", "who", "won", "against", "club", "team",
     "time", "his", "her", "their", "about", "age", "current", "happening",
-    "football", "soccer", "matches", "games", "scheduled", "its",
+    "football", "soccer", "matches", "games", "scheduled", "its", "now", "right",
 }
 _CONCEPTS = (
     (r"difference between football and rugby",
@@ -128,8 +128,14 @@ def sports_reply(message, focus=None, conversation=None):
         return _lineup_answer(text, focus)
     if re.search(r"\b(injur\w*|suspended|doubtful)\b", text, re.IGNORECASE):
         return {"text": "I don't have a confirmed injury, suspension, or return date for that, so I won't invent one."}
-    if re.search(r"\b(likely|predict|chances|who will win)\b", text, re.IGNORECASE):
+    if re.search(r"\b(likely|predict|prediction|who will win)\b", text, re.IGNORECASE) or (
+        re.search(r"\bchances\b", text, re.IGNORECASE) and re.search(r"\b(win|match|beat)\b", text, re.IGNORECASE)
+    ):
         return {"text": "That would be a prediction, not a result. I won't name a winner or a probability as a fact."}
+    if re.search(r"\bwhat did\b.+\bsay\b", text, re.IGNORECASE) or (
+        re.search(r"\b(quote|quoted)\b", text, re.IGNORECASE) and re.search(r"\b(player|manager|coach|team)\b", text, re.IGNORECASE)
+    ):
+        return {"text": "I don't have a confirmed quote for that, so I won't invent one."}
     if re.search(r"\b(sign next|interested in|negotiat|free agents|transfer developments)\b", text, re.IGNORECASE):
         return _no_rumour(text, focus)
     if re.search(r"\b(scored|scorer|scorers)\b", text, re.IGNORECASE):
@@ -354,8 +360,12 @@ def _versus_answer(text):
 
 def _lineup_answer(text, focus):
     focus = focus or {}
-    if re.search(r"\b(list of|squad|roster)\b", text, re.IGNORECASE) and not re.search(r"\b(11|eleven|start)", text, re.IGNORECASE):
-        return _squad_list(text)
+    team_name = _subject(text) or (focus or {}).get("team") or ""
+    squad = _squad_list(text if team_name else f"players of {team_name}") if team_name or _subject(text) else None
+    if squad and squad.get("card"):
+        return squad
+    if re.search(r"\b(list of|squad|roster)\b", text, re.IGNORECASE):
+        return squad or {"text": "Name the team. I won't invent a list of players."}
     team_name = _subject(text) or focus.get("team") or ""
     if not team_name and not focus.get("event"):
         return {"text": "Name the team. I won't invent a starting 11."}
@@ -418,7 +428,7 @@ def _with_boards(result, lines, team_name):
             break
     squad = _squad_list(f"players of {label or team_name}") if (label or team_name) else None
     card = (squad or {}).get("card")
-    if card and _team_key(card.get("title") or "") == wanted:
+    if card and (not wanted or wanted in _team_key(card.get("title") or "") or _team_key(card.get("title") or "") in wanted):
         result["card"] = card
     return result
 
@@ -452,9 +462,14 @@ def _starter_lines(event):
 
 def _squad_list(text):
     team_name = _subject(text)
-    found = _fotmob_team(team_name) if team_name else None
+    if not team_name:
+        return {"text": "Name the team. I won't invent a list of players."}
+    pictured = _espn_xi(team_name)
+    if pictured:
+        return pictured
+    found = _fotmob_team(team_name)
     if not found:
-        return {"text": f"I couldn't find {team_name or 'that team'} on FotMob, so I won't invent the players."}
+        return {"text": f"I couldn't find {team_name} on the football list, so I won't invent the players."}
     team_id, shown = found
     page = _fotmob_json(f"/api/data/teams?id={team_id}") or {}
     lineup = (page.get("overview") or {}).get("lastLineupStats") or {}
@@ -477,7 +492,7 @@ def _squad_list(text):
             "y": down,
         })
     if not players:
-        return {"text": f"FotMob has no published lineup for {shown}, so I won't invent the players."}
+        return {"text": f"No published lineup with pictures was found for {shown}, so I won't invent the players."}
     formation = lineup.get("formation") or ""
     return {
         "text": (
@@ -489,6 +504,91 @@ def _squad_list(text):
         "focus": {"team": shown},
         "card": {"kind": "xi", "title": shown, "formation": formation, "players": players},
     }
+
+
+_SLOT = {
+    "1": (0.50, 0.12),
+    "2": (0.84, 0.32),
+    "5": (0.62, 0.32),
+    "6": (0.38, 0.32),
+    "3": (0.16, 0.32),
+    "4": (0.66, 0.52),
+    "8": (0.34, 0.52),
+    "7": (0.84, 0.72),
+    "10": (0.58, 0.72),
+    "11": (0.16, 0.72),
+    "9": (0.42, 0.88),
+}
+
+
+def _espn_xi(team_name):
+    """The asked team's last starting 11, with each published headshot."""
+    found = _last_completed(team_name)
+    if not found:
+        return None
+    event, team = found
+    league = event.get("espn_league") or ""
+    event_id = event.get("id") or ""
+    if not league or not event_id:
+        return None
+    try:
+        page = requests.get(
+            f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league}/summary",
+            params={"event": event_id},
+            headers=_HEADERS,
+            timeout=12,
+        )
+        page.raise_for_status()
+        rosters = page.json().get("rosters") or []
+    except (requests.RequestException, ValueError):
+        return None
+    wanted = _team_key(team.get("name") or team_name)
+    players = []
+    for side in rosters:
+        label = ((side.get("team") or {}).get("displayName") or "")
+        if _team_key(label) != wanted:
+            continue
+        starters = [player for player in (side.get("roster") or []) if player.get("starter")][:11]
+        for index, player in enumerate(starters):
+            athlete = player.get("athlete") or {}
+            name = athlete.get("displayName") or ""
+            if not name:
+                continue
+            slot = str(player.get("formationPlace") or "")
+            across, down = _SLOT.get(slot, (0.15 + (index % 4) * 0.23, 0.2 + (index // 4) * 0.28))
+            headshot = ((athlete.get("headshot") or {}).get("href") or "") or _fotmob_photo(name)
+            players.append({
+                "name": name,
+                "image": headshot,
+                "shirt": player.get("jersey") or "",
+                "x": across,
+                "y": down,
+            })
+    if not players:
+        return None
+    shown = team.get("name") or team_name
+    return {
+        "text": (
+            f"Last starting XI for {shown}. "
+            f"The next match's lineup is not published, so these are the players who started "
+            f"the last listed match, {_score_line(event)}\n\n"
+            "Source: ESPN match summary, retrieved for this answer."
+        ),
+        "focus": {"team": shown, "event": event_id, "espn_league": league},
+        "card": {"kind": "xi", "title": shown, "formation": "", "players": players},
+    }
+
+
+def _fotmob_photo(name):
+    """The player's picture when FotMob has that exact name."""
+    from urllib.parse import quote
+    payload = _fotmob_json("/api/data/search/suggest?term=" + quote(name)) or []
+    wanted = _plain(name)
+    for block in payload if isinstance(payload, list) else []:
+        for item in block.get("suggestions") or []:
+            if item.get("type") == "player" and _plain(item.get("name") or "") == wanted and item.get("id"):
+                return f"https://images.fotmob.com/image_resources/playerimages/{item['id']}.png"
+    return ""
 
 
 def _fotmob_team(name):
@@ -1503,8 +1603,9 @@ def _day_answer(text):
         if live:
             return live
     team = _subject(text)
-    general_live = bool(re.search(r"\blive\b", text, re.IGNORECASE)) and not team
-    if re.search(r"\b(afcon|africa cup)\b", text, re.IGNORECASE) or general_live:
+    if re.search(r"\blive\b", text, re.IGNORECASE) and not team and not _asked_afcon(text):
+        return _livescore_answer(text)
+    if re.search(r"\b(afcon|africa cup)\b", text, re.IGNORECASE):
         board = _live_board(text)
         if board:
             return board
@@ -2751,6 +2852,11 @@ def _player(name):
     if not players:
         return None
     wanted = _plain(name)
+    exact = [player for player in players if _plain(player.get("strPlayer") or "") == wanted]
+    if exact:
+        return exact[0]
+    if len(wanted.split()) < 2:
+        return None
     for player in players:
         if wanted and wanted in _plain(player.get("strPlayer") or ""):
             return player

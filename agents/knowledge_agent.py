@@ -1534,9 +1534,16 @@ _WEATHER_CODE = {
 }
 
 
-def weather_reply(message):
+def weather_reply(message, place_hint=""):
     """Today's weather for a city, from Open-Meteo. No account and no fee."""
-    match = _WEATHER.match((message or "").strip()) or _WEATHER_LOOSE.match((message or "").strip())
+    raw = (message or "").strip()
+    if re.fullmatch(
+        r"(?:what(?:'s| is)\s+)?(?:the\s+)?(?:current\s+|today'?s\s+)?weather(?:\s+like)?(?:\s+(?:now|right\s+now|today))?\s*[?.!]*",
+        raw,
+        re.IGNORECASE,
+    ):
+        raw = f"what is the weather in {place_hint or 'Kampala'}"
+    match = _WEATHER.match(raw) or _WEATHER_LOOSE.match(raw)
     if not match:
         return None
     place = re.sub(r"\s+", " ", match.group(1)).strip(" .,")
@@ -1559,7 +1566,13 @@ def weather_reply(message):
     return {
         "text": (
             f"{card['place']} is {card['temperature']}°C and {card['condition'].lower()}. "
-            f"{card['reading']} {card['clock']}."
+            + (
+                f"This is the current hour, {card['clock']}."
+                if card.get("reading") == "Live"
+                else f"This is the last reading, {card['clock']}."
+                if card.get("reading") == "Last reading"
+                else f"{card['reading']} {card['clock']}."
+            )
         ),
         "card": card,
     }

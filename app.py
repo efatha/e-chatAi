@@ -172,6 +172,7 @@ _IMAGE_HOSTS = (
     ".pexels.com",
     ".ytimg.com",
     ".fotmob.com",
+    ".espncdn.com",
 )
 
 
@@ -198,6 +199,8 @@ def chat_image():
                     if "google" in host or "gstatic" in host
                     else "https://www.fotmob.com/"
                     if "fotmob" in host
+                    else "https://www.espn.com/"
+                    if "espn" in host
                     else "https://www.bing.com/"
                 ),
             },
