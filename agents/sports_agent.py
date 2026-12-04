@@ -915,6 +915,8 @@ def _espn_scoreboard(slug, day=None):
             "finished": status == "STATUS_FULL_TIME",
             "live": status not in {"", "STATUS_SCHEDULED", "STATUS_FULL_TIME", "STATUS_POSTPONED", "STATUS_CANCELED"},
             "venue": (competition.get("venue") or {}).get("fullName") or "",
+            "id": raw.get("id") or "",
+            "espn_league": slug,
         })
     return listed
 
@@ -1366,6 +1368,22 @@ def _livescore_answer(text):
                 if _afcon_comp(event.get("comp"))
             ]
     if not events:
+        if names:
+            found = _team_on_day(names[0], datetime.now(_KAMPALA).date())
+            if found:
+                event, team = found
+                report = _match_report(event) or {}
+                story = _score_story(event, report, report.get("goals") or [])
+                source = "\n\nSource: [ESPN soccer](https://www.espn.com/soccer/), retrieved for this answer."
+                if story:
+                    return {
+                        "text": story + source,
+                        "focus": {"team": team.get("name") or names[0], "event": event.get("id") or "", "espn_league": event.get("espn_league") or ""},
+                    }
+                return {
+                    "text": f"{_event_line(event)} It has not kicked off, so there is no live score yet.{source}",
+                    "focus": {"team": team.get("name") or names[0]},
+                }
         if re.search(r"\b(afcon|africa cup|african cup|\bcaf\b)\b", text, re.IGNORECASE):
             who = "AFCON"
         else:
@@ -1505,10 +1523,14 @@ def _livescore_events(url):
 
 
 def _scorer_answer(text, focus):
-    """Name the players LiveScore lists as scoring, with the printed minute."""
+    """Name the players a published match report lists as scoring."""
     cleaned = re.sub(r"\b(scored|scorer|scorers|has|have|had)\b", " ", text, flags=re.IGNORECASE)
     names = _live_names(cleaned)
     focus = focus or {}
+    if names and re.search(r"\b(last|today|tonight)\b", text, re.IGNORECASE):
+        reported = _espn_scorers(names[0], text)
+        if reported:
+            return reported
     saved = None
     if focus.get("eid") and focus.get("home") and focus.get("away"):
         saved = {
@@ -1558,6 +1580,139 @@ def _scorer_answer(text, focus):
     return {
         "text": "\n".join(lines) + source,
         "focus": {"team": wanted or event["home"], "event": event["eid"]},
+    }
+
+
+def _espn_scorers(name, text):
+    """Scorers from the ESPN match summary for the last match, or for today."""
+    source = "\n\nSource: [ESPN soccer](https://www.espn.com/soccer/), retrieved for this answer."
+    if re.search(r"\btoday\b|\btonight\b", text, re.IGNORECASE):
+        found = _team_on_day(name, datetime.now(_KAMPALA).date())
+    else:
+        found = _last_completed(name)
+    if not found:
+        return None
+    event, team = found
+    side = team.get("name") or name
+    report = _match_report(event) or {}
+    if re.search(r"\btoday\b|\btonight\b", text, re.IGNORECASE) and not report.get("finished") and not report.get("live") and not event.get("finished") and not event.get("live"):
+        return {
+            "text": f"{_event_line(event)} It has not kicked off, so there is no scorer yet.{source}",
+            "focus": {"team": side, "event": event.get("id") or "", "espn_league": event.get("espn_league") or ""},
+        }
+    goals = report.get("goals") or []
+    if re.search(r"\bfor\b", text, re.IGNORECASE):
+        goals = [goal for goal in goals if _national_side(side, goal.get("team") or "") or _same_team(side, goal.get("team") or "")]
+    story = _score_story(event, report, goals)
+    if not story:
+        who = side if re.search(r"\bfor\b", text, re.IGNORECASE) else (event.get("title") or side)
+        return {
+            "text": f"The match report has not listed a goal for {who}.{source}",
+            "focus": {"team": side, "event": event.get("id") or "", "espn_league": event.get("espn_league") or ""},
+        }
+    return {
+        "text": story + source,
+        "focus": {"team": side, "event": event.get("id") or "", "espn_league": event.get("espn_league") or ""},
+    }
+
+
+def _team_on_day(name, day):
+    item = _espn_pick(name)
+    if not item:
+        return None
+    shown = item.get("displayName") or name
+    slugs = [item.get("league") or ""]
+    slugs.extend(slug for slug, _label, _base in _POPULAR_LEAGUES if slug not in slugs)
+    for slug in slugs:
+        if not slug:
+            continue
+        for event in _espn_scoreboard(slug, day):
+            if _same_team(shown, event.get("title") or "") or _plain(shown) in _plain(event.get("title") or ""):
+                return event, {"name": shown}
+    for raw in _espn_schedule(item):
+        event = _read_event(raw, item)
+        if event.get("date") == day.isoformat():
+            return event, {"name": shown}
+    return None
+
+
+def _score_story(event, report, goals):
+    """A short score line, then each scorer with a ball."""
+    home, away = _sides(event.get("title") or "")
+    if not report or report.get("home_score") in (None, "") or report.get("away_score") in (None, ""):
+        return ""
+    score = f"{report['home_score']}–{report['away_score']}"
+    if report.get("finished"):
+        lead = f"Full time: {_hi(home)} {_hi(score)} {_hi(away)}."
+    elif report.get("live"):
+        minute = report.get("clock") or report.get("detail") or "in play"
+        lead = f"Live {_hi(minute)}: {_hi(home)} {_hi(score)} {_hi(away)}."
+    else:
+        return ""
+    lines = [lead]
+    for goal in goals:
+        if goal.get("own"):
+            lines.append(
+                f"Own goal by {_hi(goal['name'])}, counted for {_hi(goal['team'])} at {_hi(goal['minute'])} ⚽"
+            )
+        else:
+            lines.append(
+                f"{_hi(goal['name'])} scored for {_hi(goal['team'])} at {_hi(goal['minute'])} ⚽"
+            )
+    return "\n".join(lines)
+
+
+def _match_report(event):
+    """Score, clock, and scorers from one ESPN match summary."""
+    league = event.get("espn_league") or ""
+    event_id = event.get("id") or ""
+    if not league or not event_id:
+        return None
+    try:
+        response = requests.get(
+            f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league}/summary",
+            params={"event": event_id},
+            headers=_HEADERS,
+            timeout=12,
+        )
+        response.raise_for_status()
+        body = response.json()
+    except (requests.RequestException, ValueError):
+        return None
+    header = ((body.get("header") or {}).get("competitions") or [{}])[0]
+    status = header.get("status") or {}
+    kind = ((status.get("type") or {}).get("name") or "")
+    home_score = away_score = ""
+    for side in header.get("competitors") or []:
+        score = side.get("score")
+        if isinstance(score, dict):
+            score = score.get("displayValue")
+        if side.get("homeAway") == "home":
+            home_score = score
+        elif side.get("homeAway") == "away":
+            away_score = score
+    goals = []
+    for play in body.get("keyEvents") or []:
+        if not play.get("scoringPlay"):
+            continue
+        play_kind = ((play.get("type") or {}).get("text") or "").lower()
+        athlete = (((play.get("participants") or [{}])[0].get("athlete") or {}).get("displayName") or "")
+        if not athlete:
+            continue
+        goals.append({
+            "name": athlete,
+            "team": (play.get("team") or {}).get("displayName") or "",
+            "minute": ((play.get("clock") or {}).get("displayValue") or ""),
+            "own": "own" in play_kind,
+        })
+    return {
+        "finished": kind == "STATUS_FULL_TIME",
+        "live": kind not in {"", "STATUS_SCHEDULED", "STATUS_FULL_TIME", "STATUS_POSTPONED", "STATUS_CANCELED"},
+        "clock": status.get("displayClock") or "",
+        "detail": (status.get("type") or {}).get("shortDetail") or "",
+        "home_score": home_score,
+        "away_score": away_score,
+        "goals": goals,
     }
 
 
