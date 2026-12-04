@@ -1798,7 +1798,7 @@ def _honour_answer(text):
         intro = _wiki_intro("Africa Cup of Nations")
         if not intro:
             return {"text": "I couldn't read the Africa Cup of Nations page, so I won't invent a description."}
-        return {"text": intro + "\n\nSource: English Wikipedia, retrieved for this answer.", "focus": {"kind": "afcon-honour", "honour": "afcon"}}
+        return {"text": intro + "\n\n" + _SEARCH, "focus": {"kind": "afcon-honour", "honour": "afcon"}}
     rows = _afcon_rows()
     if not rows:
         return {"text": "I couldn't read the Africa Cup of Nations results table, so I won't invent a host or a winner."}
@@ -1888,7 +1888,7 @@ def _afcon_hosts(text, rows):
             return {"text": f"The results table has no Africa Cup of Nations host from {start}, so I won't invent one."}
         lines = [f"{row['year']}: {', '.join(row['hosts']) or 'host not listed'}" for row in chosen]
         return {
-            "text": "Countries that hosted the Africa Cup of Nations:\n" + "\n".join(lines) + "\n\nSource: English Wikipedia results table, retrieved for this answer.",
+            "text": "Countries that hosted the Africa Cup of Nations:\n" + "\n".join(lines) + "\n\n" + _SEARCH,
             "focus": {"kind": "afcon-honour", "honour": "host"},
         }
     year = _afcon_year(text, rows)
@@ -1902,15 +1902,103 @@ def _afcon_hosts(text, rows):
                 f"No Africa Cup of Nations is listed for {year}. "
                 f"The latest completed edition in the table is {latest['year']}, "
                 f"hosted by {', '.join(latest['hosts']) or 'an unlisted country'}."
-                "\n\nSource: English Wikipedia results table, retrieved for this answer."
+                "\n\n" + _SEARCH
             ),
             "focus": {"kind": "afcon-honour", "honour": "host"},
         }
     row = found[-1]
     return {
-        "text": f"The {row['year']} Africa Cup of Nations was hosted by {', '.join(row['hosts'])}.\n\nSource: English Wikipedia results table, retrieved for this answer.",
+        "text": f"The {row['year']} Africa Cup of Nations was hosted by {', '.join(row['hosts'])}.\n\n" + _SEARCH,
         "focus": {"kind": "afcon-honour", "honour": "host"},
     }
+
+
+_SEARCH = "`e-chat search`"
+
+
+def _noted(text, focus, portrait=None):
+    result = {"text": text.rstrip() + "\n\n" + _SEARCH, "focus": focus}
+    if portrait:
+        result["gallery"] = [{
+            "thumbnail": portrait["src"],
+            "page": portrait["src"],
+            "title": portrait.get("alt") or "",
+            "creator": portrait.get("caption") or "",
+            "license": "e-chat",
+        }]
+    return result
+
+
+def _award_photo(name, year, award):
+    """The photograph on the award page for that year."""
+    return _page_photo(f"{year} {award}", name)
+
+
+def _commons_photo(query, caption):
+    try:
+        response = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": query,
+                "gsrnamespace": 6,
+                "gsrlimit": 6,
+                "prop": "imageinfo",
+                "iiprop": "url",
+                "iiurlwidth": 640,
+                "format": "json",
+            },
+            headers=_HEADERS,
+            timeout=12,
+        )
+        response.raise_for_status()
+        pages = (response.json().get("query") or {}).get("pages") or {}
+    except (requests.RequestException, ValueError):
+        return None
+    for page in pages.values():
+        title = (page.get("title") or "").lower()
+        if "ballon" not in title and "trophy" not in title and "cup" not in title and "award" not in title:
+            continue
+        info = (page.get("imageinfo") or [{}])[0]
+        src = info.get("thumburl") or info.get("url") or ""
+        if src:
+            return _portrait(src, caption, caption)
+    return None
+
+
+def _page_photo(title, caption, required=()):
+    try:
+        response = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "prop": "pageimages", "piprop": "thumbnail", "pithumbsize": 480, "redirects": 1, "titles": title, "format": "json"},
+            headers=_HEADERS,
+            timeout=12,
+        )
+        response.raise_for_status()
+        pages = (response.json().get("query") or {}).get("pages") or {}
+        thumb = ((next(iter(pages.values())).get("thumbnail") or {}).get("source") or "")
+    except (requests.RequestException, ValueError, StopIteration):
+        return None
+    if required and not any(word in thumb.lower() for word in required):
+        return None
+    return _portrait(thumb, caption, caption)
+
+
+def _cup_photo(name, year=None):
+    query = f"{name} {year or ''} Africa Cup of Nations trophy".strip()
+    found = _commons_photo(query, name)
+    if found:
+        return found
+    titles = []
+    if year:
+        titles.extend([f"{year} Africa Cup of Nations final", f"{year} Africa Cup of Nations"])
+    titles.append("Africa Cup of Nations trophy")
+    for title in titles:
+        photo = _page_photo(title, name or "Africa Cup of Nations")
+        if photo:
+            return photo
+    return None
 
 
 def _afcon_titles(text, rows):
@@ -1932,36 +2020,39 @@ def _afcon_titles(text, rows):
             else:
                 years = ", ".join(str(row["year"]) for row in won)
                 line = f"{shown} has {times} Africa Cup of Nations title{'s' if times != 1 else ''} in the table: {years}."
-            return {"text": line + "\n\nSource: English Wikipedia results table, retrieved for this answer.", "focus": {"kind": "afcon-honour", "honour": "winner", "team": subject}}
+            return _noted(line, {"kind": "afcon-honour", "honour": "winner", "team": subject}, _cup_photo(subject, won[-1]["year"] if won else None))
         if won and year is None:
             years = ", ".join(str(row["year"]) for row in won)
-            return {
-                "text": f"{subject} won the Africa Cup of Nations in {years}.\n\nSource: English Wikipedia results table, retrieved for this answer.",
-                "focus": {"kind": "afcon-honour", "honour": "winner", "team": subject},
-            }
+            return _noted(
+                f"{subject} won the Africa Cup of Nations in {years}.",
+                {"kind": "afcon-honour", "honour": "winner", "team": subject},
+                _cup_photo(subject, won[-1]["year"]),
+            )
         if year is not None:
             found = [row for row in won if row["year"] == year]
             if found:
-                return {"text": f"{subject} won the {year} Africa Cup of Nations.\n\nSource: English Wikipedia results table, retrieved for this answer.", "focus": {"kind": "afcon-honour", "honour": "winner", "team": subject}}
+                return _noted(f"{subject} won the {year} Africa Cup of Nations.", {"kind": "afcon-honour", "honour": "winner", "team": subject}, _cup_photo(subject, year))
             held = [row for row in rows if row["year"] == year]
             if not held:
-                return {"text": f"No Africa Cup of Nations is listed for {year}, so I won't invent a winner.", "focus": {"kind": "afcon-honour", "honour": "winner"}}
-            return {"text": f"{subject} is not the champion of the {year} Africa Cup of Nations. The table lists {held[-1]['winner']}.\n\nSource: English Wikipedia results table, retrieved for this answer.", "focus": {"kind": "afcon-honour", "honour": "winner", "team": subject}}
-        return {"text": f"{subject} has no Africa Cup of Nations title in the results table.", "focus": {"kind": "afcon-honour", "honour": "winner", "team": subject}}
+                return _noted(f"No Africa Cup of Nations is listed for {year}, so I won't invent a winner.", {"kind": "afcon-honour", "honour": "winner"})
+            return _noted(f"{subject} is not the champion of the {year} Africa Cup of Nations. The table lists {held[-1]['winner']}.", {"kind": "afcon-honour", "honour": "winner", "team": subject}, _cup_photo(held[-1]["winner"], year))
+        return _noted(f"{subject} has no Africa Cup of Nations title in the results table.", {"kind": "afcon-honour", "honour": "winner", "team": subject})
     if year is None:
         latest = max(rows, key=lambda row: row["year"])
-        return {
-            "text": f"The latest completed Africa Cup of Nations in the table is {latest['year']}. Champion: {latest['winner']}. Host: {', '.join(latest['hosts'])}.\n\nSource: English Wikipedia results table, retrieved for this answer.",
-            "focus": {"kind": "afcon-honour", "honour": "winner"},
-        }
+        return _noted(
+            f"The latest completed Africa Cup of Nations in the table is {latest['year']}. Champion: {latest['winner']}. Host: {', '.join(latest['hosts'])}.",
+            {"kind": "afcon-honour", "honour": "winner"},
+            _cup_photo(latest["winner"], latest["year"]),
+        )
     found = [row for row in rows if row["year"] == year]
     if not found:
-        return {"text": f"No Africa Cup of Nations is listed for {year}, so I won't invent a winner.", "focus": {"kind": "afcon-honour", "honour": "winner"}}
+        return _noted(f"No Africa Cup of Nations is listed for {year}, so I won't invent a winner.", {"kind": "afcon-honour", "honour": "winner"})
     row = found[-1]
-    return {
-        "text": f"The {row['year']} Africa Cup of Nations was won by {row['winner']}. It was hosted by {', '.join(row['hosts'])}.\n\nSource: English Wikipedia results table, retrieved for this answer.",
-        "focus": {"kind": "afcon-honour", "honour": "winner"},
-    }
+    return _noted(
+        f"The {row['year']} Africa Cup of Nations was won by {row['winner']}. It was hosted by {', '.join(row['hosts'])}.",
+        {"kind": "afcon-honour", "honour": "winner"},
+        _cup_photo(row["winner"], row["year"]),
+    )
 
 
 def _award_answer(text):
@@ -1969,24 +2060,43 @@ def _award_answer(text):
     africa = bool(re.search(r"\b(africa|african|caf)\b", lowered)) and not re.search(r"\bworld\b", lowered)
     year_match = re.search(r"\b((?:19|20)\d{2})\b", text or "")
     year = int(year_match.group(1)) if year_match else None
-    if re.search(r"\blast year\b", lowered):
+    if re.search(r"\bthis year\b", lowered):
+        year = datetime.now(_KAMPALA).year
+    elif re.search(r"\blast year\b", lowered):
         year = datetime.now(_KAMPALA).year - 1
+    listing = bool(re.search(r"\b(list|since|all)\b", lowered))
     if africa:
-        winner = _caf_player(year)
+        rows = _caf_players()
         focus = {"kind": "afcon-honour", "honour": "africa-award"}
+        if listing:
+            start = year or 1992
+            chosen = [row for row in rows if row["year"] >= start]
+            if not chosen:
+                return _noted(f"The CAF table has no African Footballer of the Year listed from {start}.", focus)
+            lines = "\n".join(f"{row['year']}: {row['name']}" for row in chosen)
+            return _noted("African Footballer of the Year:\n" + lines, focus, _award_photo(chosen[-1]["name"], chosen[-1]["year"], "African Footballer of the Year"))
+        winner = next((row for row in rows if row["year"] == year), None) if year else (rows[-1] if rows else None)
         if not winner:
             when = str(year) if year else "that year"
-            return {"text": f"The CAF African Footballer of the Year table has no winner listed for {when}, so I won't invent one.", "focus": focus}
-        return {"text": f"The CAF African Footballer of the Year table lists {winner['name']} first for {winner['year']}.\n\nSource: English Wikipedia, retrieved for this answer.", "focus": focus}
-    winner = _ballon_dor(year)
+            return _noted(f"The CAF African Footballer of the Year table has no winner listed for {when}, so I won't invent one.", focus)
+        return _noted(f"{winner['name']} is the African Footballer of the Year for {winner['year']}.", focus, _award_photo(winner["name"], winner["year"], "African Footballer of the Year"))
+    rows = _ballon_rows()
     focus = {"kind": "afcon-honour", "honour": "world-award"}
+    if listing:
+        start = year or 1956
+        chosen = [row for row in rows if row["year"] >= start]
+        if not chosen:
+            return _noted(f"The Ballon d'Or table has no winner listed from {start}.", focus)
+        lines = "\n".join(f"{row['year']}: {row['name']}" for row in chosen)
+        return _noted("Ballon d'Or winners:\n" + lines, focus, _award_photo(chosen[-1]["name"], chosen[-1]["year"], "Ballon d'Or"))
+    winner = next((row for row in rows if row["year"] == year), None) if year else (rows[-1] if rows else None)
     if not winner:
         when = str(year) if year else "the latest year"
-        return {"text": f"The Ballon d'Or page has no winner listed for {when}, so I won't invent one.", "focus": focus}
-    return {"text": f"The Ballon d'Or page lists {winner['name']} as the winner for {winner['year']}.\n\nSource: English Wikipedia, retrieved for this answer.", "focus": focus}
+        return _noted(f"The Ballon d'Or table has no winner listed for {when}, so I won't invent one.", focus)
+    return _noted(f"{winner['name']} is the Ballon d'Or winner for {winner['year']}.", focus, _award_photo(winner["name"], winner["year"], "Ballon d'Or"))
 
 
-def _caf_player(year):
+def _caf_players():
     def load():
         try:
             response = requests.get(
@@ -2006,13 +2116,10 @@ def _caf_player(year):
             if year_match and name_match:
                 found.append({"year": int(year_match.group(1)), "name": name_match.group(1).split("|")[-1].strip()})
         return found
-    rows = _cached(("caf-player",), load) or []
-    if year is None:
-        return rows[-1] if rows else None
-    return next((row for row in rows if row["year"] == year), None)
+    return _cached(("caf-player",), load) or []
 
 
-def _ballon_dor(year):
+def _ballon_rows():
     def load():
         try:
             response = requests.get(
@@ -2027,20 +2134,15 @@ def _ballon_dor(year):
             return []
         found = []
         for chunk in text.split("|-"):
-            year_match = re.search(r"\b((?:19|20)\d{2})\b", chunk)
-            name_match = re.search(r"\[\[([^\]|#]+)", chunk)
-            if year_match and name_match:
-                name = name_match.group(1).split("|")[-1].strip()
-                if name.lower().startswith(year_match.group(1)):
-                    continue
-                found.append({"year": int(year_match.group(1)), "name": name})
+            if "background-color:gold" not in chunk.replace(" ", ""):
+                continue
+            year_match = re.search(r"\[\[(\d{4}) Ballon d'Or\|", chunk)
+            names = re.findall(r"'''\[\[([^\]|#]+)", chunk)
+            player = next((name.split("|")[-1].strip() for name in names if "ballon" not in name.lower()), "")
+            if year_match and player:
+                found.append({"year": int(year_match.group(1)), "name": player})
         return found
-    rows = _cached(("ballon-winners",), load) or []
-    if not rows:
-        return None
-    if year is None:
-        return rows[-1]
-    return next((row for row in rows if row["year"] == year), None)
+    return _cached(("ballon-gold-2",), load) or []
 
 
 def _history(text):
