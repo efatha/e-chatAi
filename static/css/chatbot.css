@@ -1982,6 +1982,34 @@ form.is-recording #message-input {
  form #message-input{
   font-size: 16px;
  }
+ .chat-body .message .message-text{
+  max-width: calc(100% - 54px);
+  overflow-wrap: break-word;
+ }
+ .chat-body .user-message .message-text{
+  max-width: 82%;
+ }
+ .chat-body .message .message-text.weather-bubble{
+  width: calc(100% - 54px);
+  max-width: calc(100% - 54px);
+ }
+ .message-text:has(.xi-board),
+ .message-text:has(.standings),
+ .message-text:has(.commons-photo){
+  max-width: calc(100% - 54px);
+  width: calc(100% - 54px);
+ }
+ .chat-body .message .bot-avatar{
+  width: 34px;
+  height: 34px;
+ }
+ .xi-player{
+  width: 24%;
+  max-width: 24%;
+ }
+ .xi-plate strong{
+  overflow-wrap: break-word;
+ }
 }
 
 .creator-photo{
