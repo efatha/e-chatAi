@@ -351,6 +351,79 @@ _GREETING = re.compile(
     r"^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening))(?:\s+there)?[!.,]*$",
     re.IGNORECASE,
 )
+
+
+def _small_talk(text):
+    """A playful reply when the person is chatting, not asking for a fact."""
+    lowered = re.sub(r"\s+", " ", (text or "").strip().lower()).strip(" ?!.,")
+    if re.search(r"\bhow (?:are|r) you\b|\bhow you doing\b|\bhow(?:'s| is) it going\b", lowered):
+        return (
+            "😊 I’m doing great, wide awake and glad you asked. "
+            "How are you doing today?"
+        )
+    if re.search(r"\bwhat have you been up to\b|\bwhat(?: are|'re) you up to\b", lowered):
+        return (
+            "😄 I’ve been right here, lining up answers and keeping you company. "
+            "What have you been up to?"
+        )
+    if re.search(r"\b(eaten|eating|eat|breakfast|lunch|dinner|food)\b", lowered) and re.search(
+        r"\byou\b", lowered
+    ):
+        return (
+            "😋 I don’t eat, but I can talk about food all day. "
+            "Have you eaten anything interesting today?"
+        )
+    if re.search(r"\b(free time|enjoy doing|hobbies|for fun)\b", lowered):
+        return (
+            "🎮 In my free time I like a good question, a small puzzle, and football talk. "
+            "What do you enjoy doing?"
+        )
+    if re.fullmatch(r"(?:do you|do) play(?: any)?(?: sports?| football| soccer)?", lowered):
+        return (
+            "⚽ I don’t play on a pitch, but I follow the matches closely. "
+            "Do you play any sports?"
+        )
+    if re.search(r"\b(something exciting|exciting happening|in your life)\b", lowered):
+        return (
+            "✨ The exciting part of my day is this chat with you. "
+            "What’s something exciting happening in your life?"
+        )
+    if re.search(r"\bhow do you think\b", lowered):
+        return (
+            "😄 I think in sources, then I add one joke so the advice lands. "
+            "The smart move is to ask the sharp question and laugh once before you worry."
+        )
+    return None
+
+
+def _chatty_followup(text, conversation):
+    """A short joke when the person answers the playful question just asked."""
+    previous = _last_assistant(conversation)
+    if not previous:
+        return None
+    lowered = re.sub(r"\s+", " ", (text or "").strip().lower()).strip(" ?!.,")
+    mood = re.fullmatch(
+        r"(?:i am|i'm|im)?\s*(?:fine|good|okay|ok|great|well|alright|not bad|pretty good)",
+        lowered,
+    )
+    brief = re.fullmatch(r"(?:ok|okay|sure|alright|cool|nice|got it|k)", lowered)
+    if "How are you doing today?" in previous and mood:
+        return (
+            "😄 Good. A fine mood is undefeated — zero goals against. "
+            "Keep that scoreline."
+        )
+    if "anything interesting today?" in previous and (mood or brief):
+        return (
+            "😋 I’ll mark that down as a mysterious meal with excellent reviews. "
+            "Chef’s kiss, even without the recipe."
+        )
+    if "What have you been up to?" in previous and (mood or brief):
+        return "😄 Sounds like a full day. I’ll keep the questions light and the answers sharp."
+    if "Do you play any sports?" in previous and (mood or brief):
+        return "⚽ I’ll take that as a yes until you name the sport. Even spectators get a medal here."
+    if "your life?" in previous and (mood or brief):
+        return "✨ Quiet days count too. I’ll save the fireworks for the next good question."
+    return None
 _NAME_QUESTION = re.compile(
     r"^(?:what(?:'s|\s+is)\s+my\s+name|who(?:'s|\s+is)\s+my\s+name|who\s+am\s+i)[?.!]*$",
     re.IGNORECASE,
@@ -448,6 +521,13 @@ def answer_question(
     research_match = _RESEARCH.match(text) if text and not has_file else None
 
     if text and not has_file:
+        followup = _chatty_followup(text, conversation)
+        if followup:
+            return {
+                "response": _with_name(followup, username),
+                "source": "conversation",
+                "provider": "local",
+            }
         if _AFFIRM.match(text) or _DECLINE.match(text):
             reply = _yes_no_reply(text, history, conversation, username)
             if reply:
@@ -491,6 +571,13 @@ def answer_question(
             )
             return {
                 "response": greeting,
+                "source": "conversation",
+                "provider": "local",
+            }
+        chatty = _small_talk(text)
+        if chatty:
+            return {
+                "response": _with_name(chatty, username),
                 "source": "conversation",
                 "provider": "local",
             }
