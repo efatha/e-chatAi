@@ -425,7 +425,7 @@ const renderStanding = (card) => {
     <thead>
       <tr>
         <th></th><th>Club</th>
-        <th>MP</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th>
+        <th>MP</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th class="gd">GD</th><th>Pts</th>
         ${showForm ? "<th>Form</th>" : ""}
       </tr>
     </thead>`;
@@ -443,7 +443,7 @@ const renderStanding = (card) => {
     line.innerHTML = `
       <td class="rank">${escapeHtml(row.rank || "")}</td>
       <td class="club"><span class="club-line"><img src="${escapeHtml(row.logo || "")}" alt="" onerror="this.remove()"><span>${escapeHtml(row.team || "")}</span></span></td>
-      ${cells.map((value, index) => `<td${index === 7 ? ' class="pts"' : ""}>${escapeHtml(value || "")}</td>`).join("")}
+      ${cells.map((value, index) => `<td class="${index === 6 ? "gd" : ""}${index === 7 ? "pts" : ""}">${escapeHtml(value || "")}</td>`).join("")}
       ${formCell}</tr>`;
     body.appendChild(line);
   });

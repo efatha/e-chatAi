@@ -2010,6 +2010,33 @@ form.is-recording #message-input {
  .xi-plate strong{
   overflow-wrap: break-word;
  }
+ .standings-table{
+  font-size: 0.58rem;
+ }
+ .standings-table th,
+ .standings-table td{
+  padding: 5px 0;
+ }
+ .standings-table th:nth-child(2),
+ .standings-table td.club{
+  width: 22%;
+ }
+ .standings-table th.gd,
+ .standings-table td.gd{
+  width: 2rem;
+  min-width: 2rem;
+  overflow: visible;
+ }
+ .standings-table th:last-child,
+ .standings-table td.form{
+  width: 64px;
+  min-width: 64px;
+ }
+ .form-mark{
+  width: 10px;
+  height: 10px;
+  margin-left: 1px;
+ }
 }
 
 .creator-photo{
