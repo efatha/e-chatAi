@@ -487,10 +487,11 @@ const renderSquad = (card) => {
   (card.players || []).forEach((player) => {
     const spot = document.createElement("div");
     spot.className = "xi-player";
-    const x = Math.min(0.9, Math.max(0.1, Number(player.x) || 0.5));
-    const y = Math.min(0.9, Math.max(0.1, Number(player.y) || 0.5));
+    const x = Math.min(0.86, Math.max(0.14, Number(player.x) || 0.5));
+    const y = Math.min(0.92, Math.max(0.07, Number(player.y) || 0.5));
     spot.style.left = `${x * 100}%`;
     spot.style.top = `${y * 100}%`;
+    spot.style.zIndex = String(30 - Math.round(y * 20));
     const face = document.createElement("div");
     face.className = "xi-face";
     const missing = document.createElement("span");

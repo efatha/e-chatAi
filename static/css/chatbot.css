@@ -172,7 +172,9 @@ body{
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 2px;
+    padding: 2px 6px 2px 2px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--efa-code-color) transparent;
 }
 .memory-row{
     position: relative;
@@ -307,11 +309,16 @@ body{
     display: flex;
     flex-direction: row;
     justify-content: space-between;
+    align-items: center;
     background: var(--efa-gray-200);
-    padding:10px;
+    padding: 4px 12px;
     position:absolute;
     top:0px;
     width:100%;
+  }
+  .pre-header .icon{
+    width: 26px;
+    height: 26px;
   }
   .icon{
     filter: saturate(270%);
@@ -322,19 +329,40 @@ body{
     -webkit-text-fill-color: transparent;
   }
   .iconUser{
-    background: linear-gradient(360deg, pink,cyan);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    padding:5px;
-    display: flex;
-    align-items: center;
+    padding: 0;
+    color: #1c2428;
+    background: none;
+    -webkit-text-fill-color: #1c2428;
+    font-size: 0.92rem;
+    font-weight: 650;
+    line-height: 1;
   }
   .Profile{
-    background-color: var(--efa-gray-600);
-    padding:5px;
-    margin-right: 20px;
-    color:var(--efa-gray-200);
-    border-radius: 30px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    margin-right: 16px;
+    padding: 0 10px 0 12px;
+    color: #1c2428;
+    background: #fff;
+    border: 1px solid #e3e7eb;
+    border-radius: 999px;
+    box-shadow: 0 1px 2px rgba(28, 36, 40, 0.06);
+  }
+  .status-dot{
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
+    flex: none;
+  }
+  .profile-chevron{
+    width: 14px;
+    height: 14px;
+    color: #8b949e;
+    flex: none;
   }
   .chatbot-popup{
     width: 440px;
@@ -482,8 +510,10 @@ body{
 /* Hi there message */
 .chat-body .message .message-text{
   padding: 12px 16px;
-  max-width: 75%;
+  max-width: 56%;
   font-size: 0.95rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
   background-color: var(--efa-sea);
   border-radius: 8px;
   border-radius: 12px 12px 12px 2px;
@@ -640,8 +670,8 @@ body{
   text-transform: lowercase;
 }
 .chat-body .message .message-text.weather-bubble {
-  width: min(480px, calc(100% - 70px));
-  max-width: min(480px, calc(100% - 70px));
+  width: min(400px, 78%);
+  max-width: min(400px, 78%);
   box-sizing: border-box;
   background: #0e0e10;
   color: #f4f4f5;
@@ -699,7 +729,7 @@ body{
 .standings-table th:nth-child(2),
 .standings-table td.club { width: 28%; }
 .standings-table th:last-child,
-.standings-table td.form { width: 96px; min-width: 96px; }
+.standings-table td.form { width: 84px; min-width: 84px; overflow: visible; }
 .club-line span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -728,8 +758,8 @@ body{
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   margin-left: 2px;
   border-radius: 50%;
   font-size: 9px;
@@ -830,12 +860,12 @@ body{
 .xi-board{
   position: relative;
   width: 100%;
-  height: 620px;
+  height: 520px;
   margin-top: 8px;
   border-radius: 16px;
   overflow: hidden;
   background:
-    radial-gradient(circle at 50% 50%, transparent 42px, rgba(255,255,255,.55) 43px, rgba(255,255,255,.55) 45px, transparent 46px),
+    radial-gradient(circle at 50% 50%, transparent 72px, rgba(255,255,255,.7) 73px, rgba(255,255,255,.7) 76px, transparent 77px),
     linear-gradient(#fff, #fff) 50% 0 / 2px 100% no-repeat,
     linear-gradient(#1f8a42, #127338);
 }
@@ -853,25 +883,25 @@ body{
 .xi-board::after{ bottom: 0; border-bottom: 0; }
 .xi-player{
   position: absolute;
-  width: 23%;
-  max-width: 23%;
-  transform: translate(-50%, -40%);
+  width: 17%;
+  max-width: 17%;
+  transform: translate(-50%, -42%);
   text-align: center;
   z-index: 1;
 }
 .xi-face{
   position: relative;
-  width: 42px;
-  height: 42px;
-  margin: 0 auto 3px;
+  width: 36px;
+  height: 36px;
+  margin: 0 auto 4px;
 }
 .xi-player img,
 .xi-missing{
   position: absolute;
   inset: 0;
   display: block;
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   object-fit: cover;
   background: #d7d7d7;
@@ -879,8 +909,8 @@ body{
 }
 .xi-missing svg{
   display: block;
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
 }
 .xi-gk,
 .xi-captain{
@@ -907,10 +937,12 @@ body{
 }
 .xi-plate{
   display: block;
+  position: relative;
+  z-index: 2;
   width: 100%;
   max-width: 100%;
   margin: 0 auto;
-  padding: 3px 4px 4px;
+  padding: 3px 5px 5px;
   border-radius: 7px;
   background: #10224f;
   color: #fff;
@@ -924,7 +956,7 @@ body{
   line-height: 1.2;
 }
 .xi-plate strong{
-  font-size: 0.68rem;
+  font-size: 0.62rem;
   line-height: 1.15;
   white-space: normal;
   overflow-wrap: break-word;
@@ -1274,10 +1306,11 @@ body{
 }
 .echat-footer {
   position: absolute;
-  bottom: 10px; /* Reduced space at the bottom */
+  bottom: 10px;
   left: 10px;
-  right: 10px; /* Ensures the input box fills the available width within the footer */
-  width: calc(100% - 20px); /* Ensure form spans full width minus padding */
+  right: 10px;
+  width: calc(100% - 20px);
+  z-index: 40;
 }
 .echat-footer form {
   display: flex;
@@ -1741,6 +1774,91 @@ form.is-recording #message-input {
   }
   100%{
       transform: translateX(0);
+  }
+}
+
+/* Desktop: chat stays close to its old width. The menu slides memory in beside it. */
+@media (min-width: 900px) {
+  body{
+    align-items: stretch;
+    justify-content: center;
+    height: 100vh;
+    min-height: 0;
+    overflow: hidden;
+    padding: 52px 18px 10px;
+  }
+  .pre-header{
+    height: 40px;
+    padding: 0 12px;
+    box-sizing: border-box;
+  }
+  .app-shell{
+    width: min(620px, 100%);
+    height: 100%;
+    margin: 0 auto;
+    gap: 14px;
+  }
+  .app-shell.memory-open{
+    width: min(960px, 100%);
+  }
+  .memory-sidebar{
+    display: flex;
+    flex: none;
+    width: 300px;
+    height: 100%;
+    min-height: 0;
+    margin-left: -314px;
+    opacity: 0;
+    transform: translateX(-18px);
+    pointer-events: none;
+  }
+  .app-shell.memory-open .memory-sidebar{
+    margin-left: 0;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+  .app-shell.memory-right .memory-sidebar{
+    margin-left: 0;
+    margin-right: -314px;
+    transform: translateX(18px);
+  }
+  .app-shell.memory-right.memory-open .memory-sidebar{
+    margin-right: 0;
+    transform: none;
+  }
+  .memory-links{
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .app-shell article{
+    height: 100%;
+  }
+  .chatbot-popup{
+    display: flex;
+    flex-direction: column;
+    width: min(600px, 100%);
+    height: 100%;
+  }
+  .chat-body{
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    margin-bottom: 0;
+    padding-bottom: 96px;
+  }
+  .chat-body .message .message-text{
+    max-width: 56%;
+  }
+  .chat-body .message .message-text:has(.xi-board){
+    max-width: 86%;
+  }
+  .chat-body .message .message-text:has(.standings){
+    max-width: calc(100% - 62px);
+  }
+  .standings{
+    overflow-x: auto;
   }
 }
 
