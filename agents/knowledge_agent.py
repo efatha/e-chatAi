@@ -4385,15 +4385,13 @@ def why_reply(message):
     if not _WHY.match(text):
         return None
     facts = []
-    for note in _duckduckgo_snippets(text) or []:
+    notes = _duckduckgo_snippets(text) or []
+    if not notes:
+        notes = _wikipedia_snippet(text) or []
+    for note in notes:
         spoken = _spoken_note(note) or note.strip()
         if spoken and spoken not in facts and not _is_word_gloss(spoken, text):
             facts.append(spoken)
-    if _SCIENCE.search(text):
-        for note in _wikipedia_snippet(text) or []:
-            spoken = _spoken_note(note) or note.strip()
-            if spoken and spoken not in facts and not _is_word_gloss(spoken, text):
-                facts.append(spoken)
     if not facts:
         return None
     if not _SCIENCE.search(text):
@@ -5490,19 +5488,35 @@ def _duckduckgo_snippets(query):
 
 def _wikipedia_snippet(query):
     """Works from a hosted server when the search page is blocked."""
-    words = _question_words(query)
-    topic = " ".join(words[:6]) or query
+    question = re.sub(r"\s+", " ", (query or "")).strip()
+    if not question:
+        return []
     try:
+        found = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "list": "search",
+                "srsearch": question,
+                "srlimit": 1,
+                "format": "json",
+            },
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=16,
+        )
+        found.raise_for_status()
+        hits = (found.json().get("query") or {}).get("search") or []
+        if not hits:
+            return []
         response = requests.get(
             "https://en.wikipedia.org/w/api.php",
             params={
                 "action": "query",
-                "generator": "search",
-                "gsrsearch": topic,
-                "gsrlimit": 1,
                 "prop": "extracts",
                 "exintro": 1,
                 "explaintext": 1,
+                "redirects": 1,
+                "titles": hits[0].get("title") or "",
                 "format": "json",
             },
             headers={"User-Agent": WIKI_USER_AGENT},
