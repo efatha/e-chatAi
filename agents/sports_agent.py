@@ -219,10 +219,20 @@ def _direct_fixture(text, focus):
 
 
 def _when_answer(text):
-    name = _subject(text)
-    found = _next_fixture(name) if name else None
+    league = _named_league(text)
+    if league:
+        cleaned = text or ""
+        for pattern, *_rest in _COMPETITIONS:
+            cleaned = re.sub(pattern, " ", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\bin\b", " ", cleaned, flags=re.IGNORECASE)
+        name = _subject(cleaned)
+        found = _espn_next(name, league[0]) if name else None
+    else:
+        name = _subject(text)
+        found = _next_fixture(name) if name else None
     if not found:
-        return {"text": f"I couldn't find a next match for {name or 'that team'}, so I won't invent a date."}
+        label = f"{name} in the {league[1]}" if league and name else (name or "that team")
+        return {"text": f"I couldn't find a next match for {label}, so I won't invent a date."}
     event, team = found
     return {
         "text": f"{_event_line(event)}\n\n{_fixture_source(event)}",
@@ -3513,14 +3523,15 @@ def _next_fixture(name):
     return event, team
 
 
-def _espn_next(name):
+def _espn_next(name, league_slug=""):
     item = _espn_pick(name)
     if not item:
         return None
     query = _ALIASES.get(_plain(name), name)
+    slug = league_slug or item["league"]
     try:
         page = requests.get(
-            f"https://site.api.espn.com/apis/site/v2/sports/soccer/{item['league']}/teams/{item['id']}",
+            f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/teams/{item['id']}",
             headers=_HEADERS,
             timeout=12,
         )
