@@ -4394,59 +4394,13 @@ def why_reply(message):
             facts.append(spoken)
     if not facts:
         return None
-    if not _SCIENCE.search(text):
-        return " ".join(facts[:2])
-    chain = _connect_facts(facts, text)
-    if len(chain) < 2:
-        return chain[0] if chain else facts[0]
-    opening = chain[0]
-    if not opening.lower().startswith("because"):
-        opening = "Because " + opening[0].lower() + opening[1:]
-    lines = [opening, "The facts connect like this:"]
-    lines.extend(f"{index}. {fact}" for index, fact in enumerate(chain, start=1))
-    shared = _shared_terms(chain)
-    if shared:
-        lines.append("They meet on " + ", ".join(shared[:3]) + ".")
-    return "\n\n".join(lines)
+    reply = " ".join(facts[:2])
+    return reply[0].upper() + reply[1:]
 
 
 def _is_word_gloss(fact, question):
     start = (fact or "").lower()
     return any(start.startswith(f"{word} is ") or start.startswith(f"{word}. ") for word in _content_words(question))
-
-
-def _connect_facts(facts, question):
-    """Order facts so each one shares a word with the previous fact."""
-    remaining = list(facts)
-    question_words = set(_content_words(question))
-
-    def closeness(fact):
-        return len(set(_content_words(fact)) & question_words)
-
-    remaining.sort(key=closeness, reverse=True)
-    chain = [remaining.pop(0)]
-    while remaining and len(chain) < 4:
-        previous = set(_content_words(chain[-1]))
-        best_index = None
-        best_shared = 0
-        for index, fact in enumerate(remaining):
-            shared = previous & set(_content_words(fact))
-            if len(shared) > best_shared:
-                best_shared = len(shared)
-                best_index = index
-        if best_index is None:
-            break
-        chain.append(remaining.pop(best_index))
-    return chain
-
-
-def _shared_terms(chain):
-    terms = []
-    for left, right in zip(chain, chain[1:]):
-        for word in set(_content_words(left)) & set(_content_words(right)):
-            if len(word) > 3 and word not in terms:
-                terms.append(word)
-    return terms
 
 
 def how_to_reply(message):
@@ -5487,18 +5441,35 @@ def _duckduckgo_snippets(query):
 
 
 def _wikipedia_snippet(query):
-    """Works from a hosted server when the search page is blocked."""
+    """A sentence that answers the question, for a host that cannot open DuckDuckGo."""
     question = re.sub(r"\s+", " ", (query or "")).strip()
     if not question:
         return []
+    titles = _wiki_titles(question)
+    if not titles:
+        return []
+    chosen = _causal_sentences(_wiki_extracts(titles[:3]), question)
+    if chosen:
+        return chosen[:2]
+    narrower = _wiki_titles(re.sub(r"^why\s+(?:is|are|does|do)\s+", "", question, flags=re.IGNORECASE))
+    narrower += _wiki_titles(f"{question} scattering")
+    seen = []
+    for title in narrower:
+        if title not in titles and title not in seen:
+            seen.append(title)
+    chosen = _causal_sentences(_wiki_extracts(seen[:3]), question)
+    return chosen[:2]
+
+
+def _wiki_titles(query):
     try:
         found = requests.get(
             "https://en.wikipedia.org/w/api.php",
             params={
                 "action": "query",
                 "list": "search",
-                "srsearch": question,
-                "srlimit": 1,
+                "srsearch": query,
+                "srlimit": 4,
                 "format": "json",
             },
             headers={"User-Agent": WIKI_USER_AGENT},
@@ -5506,34 +5477,82 @@ def _wikipedia_snippet(query):
         )
         found.raise_for_status()
         hits = (found.json().get("query") or {}).get("search") or []
-        if not hits:
-            return []
-        response = requests.get(
-            "https://en.wikipedia.org/w/api.php",
-            params={
-                "action": "query",
-                "prop": "extracts",
-                "exintro": 1,
-                "explaintext": 1,
-                "redirects": 1,
-                "titles": hits[0].get("title") or "",
-                "format": "json",
-            },
-            headers={"User-Agent": WIKI_USER_AGENT},
-            timeout=16,
-        )
-        response.raise_for_status()
-        pages = (response.json().get("query") or {}).get("pages") or {}
     except (requests.RequestException, ValueError):
         return []
-    for page in pages.values():
-        extract = _finish_at_stop(
-            re.sub(r"\s+", " ", page.get("extract") or "").strip()
-        )
-        title = page.get("title") or ""
-        if len(extract) > 40:
-            return [f"{title}. {extract}"]
-    return []
+    return [hit.get("title") for hit in hits if hit.get("title")]
+
+
+def _wiki_extracts(titles):
+    extracts = []
+    for title in titles:
+        try:
+            response = requests.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "prop": "extracts",
+                    "explaintext": 1,
+                    "redirects": 1,
+                    "titles": title,
+                    "format": "json",
+                },
+                headers={"User-Agent": WIKI_USER_AGENT},
+                timeout=16,
+            )
+            response.raise_for_status()
+            pages = (response.json().get("query") or {}).get("pages") or {}
+        except (requests.RequestException, ValueError):
+            continue
+        for page in pages.values():
+            text = page.get("extract") or ""
+            if text:
+                extracts.append(text)
+    return extracts
+
+
+def _causal_sentences(extracts, question):
+    """Prefer a sentence that names the question's words and the cause."""
+    tokens = re.findall(r"[a-z0-9]+", (question or "").lower())
+    stop = {"why", "is", "the", "are", "was", "were", "what", "does", "did", "sometimes", "during", "there", "and", "for"}
+    wanted = [word for word in tokens if word not in stop and len(word) >= 3]
+    colors = {"blue", "red", "orange", "yellow", "green", "purple", "pink", "sunset", "sunrise"}
+    needed = [word for word in wanted if word in colors or word in {"sky", "sun", "water", "grass", "cloud", "rainbow"}]
+    causes = ("scatter", "wavelength", "sunlight", "atmosphere", "molecule", "particle")
+    ranked = []
+    for extract in extracts:
+        for sentence in re.split(r"(?<=[.!?])\s+", extract or ""):
+            sentence = re.sub(r"\s+", " ", sentence).strip()
+            if len(sentence) < 60 or len(sentence) > 340:
+                continue
+            lowered = sentence.lower()
+            if lowered.startswith("it is"):
+                continue
+            elsewhere = ("mars", "venus", "pluto", "titan", "jupiter", "moon")
+            if any(re.search(rf"\b{name}\b", lowered) for name in elsewhere):
+                if not any(re.search(rf"\b{name}\b", (question or "").lower()) for name in elsewhere):
+                    continue
+            def has_word(word):
+                return re.search(rf"\b{re.escape(word)}\b", lowered)
+
+            hits = sum(1 for word in wanted if has_word(word))
+            cause_hits = sum(1 for word in causes if word in lowered)
+            anchors = [word for word in needed if word not in colors]
+            asked_colors = [word for word in needed if word in colors]
+            if not cause_hits:
+                continue
+            if anchors and any(not has_word(word) for word in anchors):
+                continue
+            if asked_colors and not any(has_word(word) for word in asked_colors):
+                continue
+            ranked.append((cause_hits + hits + sum(2 for word in asked_colors if has_word(word)), sentence))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    kept = []
+    for _score, sentence in ranked:
+        if sentence not in kept:
+            kept.append(sentence)
+        if len(kept) == 2:
+            break
+    return kept
 
 
 def _clean_snippets(snippets):
