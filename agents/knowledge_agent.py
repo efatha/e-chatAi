@@ -2856,6 +2856,7 @@ _LANG_LABEL = {
     "it": "Italian", "zh": "Chinese", "ja": "Japanese", "ko": "Korean",
     "hi": "Hindi", "ln": "Lingala", "lg": "Luganda", "rn": "Kirundi",
     "nl": "Dutch", "ru": "Russian", "tr": "Turkish",
+    "lua": "Tshiluba",
 }
 _QUOTED_SENTENCE = re.compile(
     r"^(?:please\s+)?(?:translate|what(?:'s| is))\s+[\"“](.+?)[\"”]\s+(?:in|into|to)\s+([A-Za-z][A-Za-z \-]+?)\s*[?.!]*$",
@@ -2919,9 +2920,8 @@ def _parse_translation_request(text):
     if not lead:
         return None
     body = lead.group(1).strip()
-    names = "|".join(re.escape(name) for name in sorted(_LANG, key=len, reverse=True))
     found = re.search(
-        rf"\s+(?:in|into|to)\s+((?:every|all)(?:\s+languages?)?|(?:{names})(?:\s*(?:,|and|&)\s*(?:{names}))*)\s*[?.!]*$",
+        r"\s+(?:in|into|to)\s+([A-Za-z][A-Za-z \-]+?)\s*[?.!]*$",
         body,
         re.IGNORECASE,
     )
@@ -2939,10 +2939,24 @@ def _language_codes(tail):
         return list(_LANG_LABEL)
     codes = []
     for name in re.split(r"\s*(?:,|&|\band\b)\s*", tail):
-        code = _LANG.get(name.strip())
+        code = _LANG.get(name.strip()) or _closest_language(name.strip())
         if code and code not in codes:
             codes.append(code)
     return codes
+
+
+def _closest_language(name):
+    """Accept a shortened language name such as englis."""
+    name = re.sub(r"[^a-z]", "", (name or "").lower())
+    if len(name) < 4:
+        return ""
+    hits = []
+    for key, code in _LANG.items():
+        plain = re.sub(r"[^a-z]", "", key.lower())
+        if plain.startswith(name) or name.startswith(plain):
+            if code not in hits:
+                hits.append(code)
+    return hits[0] if len(hits) == 1 else ""
 
 
 def _language_label(code):
@@ -2972,20 +2986,67 @@ def _translation_kind(phrase):
 def _word_translation(phrase, codes):
     lines = []
     card = None
+    single = " " not in phrase.strip()
     for code in codes:
-        translated = _google_translate(phrase, code)
+        query = phrase.strip().lower() if single else phrase
+        translated, detected = _google_pair(query, code, "auto")
         label = _language_label(code)
-        if not translated:
+        if not translated or translated.lower() == phrase.strip().lower():
             lines.append(_marked(label, "I couldn't confirm this."))
             continue
-        shown = translated
-        lines.append(_marked(label, shown))
+        if single:
+            source = _language_name(detected)
+            if source and detected != code:
+                lines.append(
+                    f'The word "{phrase}" is a {source} word which means: *{translated}*.'
+                )
+            else:
+                lines.append(f'The word "{phrase}" means: *{translated}*.')
+            example = _source_example(query, detected, code)
+            if example:
+                lines.append(f"Example: {example}")
+        else:
+            lines.append(_marked(label, translated))
         if card is None:
             card = _word_card(phrase, code, translated)
     result = {"text": "\n".join(lines)}
     if card:
         result["card"] = card
     return result
+
+
+def _language_name(code):
+    return _LANG_LABEL.get(code or "", "")
+
+
+def _source_example(word, source, target):
+    """One real sentence in the word's language, with the requested translation."""
+    src = _TATOEBA.get(source or "")
+    tgt = _TATOEBA.get(target or "")
+    query = (word or "").strip()
+    if not src or not tgt or not query or src == tgt:
+        return ""
+    try:
+        response = requests.get(
+            "https://api.tatoeba.org/unstable/sentences",
+            params={"lang": src, "q": query, "showtrans": tgt, "sort": "relevance", "limit": 10},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=12,
+        )
+        response.raise_for_status()
+        results = response.json().get("data") or []
+    except (requests.RequestException, ValueError, TypeError):
+        return ""
+    for item in results:
+        original = (item.get("text") or "").strip()
+        if not original or not _example_uses(original, query):
+            continue
+        for sentence in item.get("translations") or []:
+            if isinstance(sentence, dict) and sentence.get("lang") == tgt:
+                meaning = (sentence.get("text") or "").strip()
+                if meaning:
+                    return f"{original} — {meaning}"
+    return ""
 
 
 def _word_card(phrase, code, translated):
