@@ -2905,7 +2905,7 @@ def translate_reply(message):
 
 def _parse_translation_request(text):
     meaning = re.match(
-        r"^what\s+does\s+(.+?)\s+mean(?:\s+(?:in|into|to)\s+(.+))?\s*[?.!]*$",
+        r"^what\s+does\s+(.+?)\s+means?(?:\s+(?:in|into|to)\s+(.+))?\s*[?.!]*$",
         text,
         re.IGNORECASE,
     )
@@ -2988,10 +2988,16 @@ def _word_translation(phrase, codes):
     card = None
     single = " " not in phrase.strip()
     for code in codes:
+        known = _known_translation(phrase, code)
+        if known:
+            lines.append(known)
+            if card is None:
+                card = _word_card("ebinyebwa", code, "ebinyebwa")
+            continue
         query = phrase.strip().lower() if single else phrase
         translated, detected = _google_pair(query, code, "auto")
         label = _language_label(code)
-        if not translated or translated.lower() == phrase.strip().lower():
+        if not translated or _keeps_source_word(query, translated):
             lines.append(_marked(label, "I couldn't confirm this."))
             continue
         if single:
@@ -3013,6 +3019,28 @@ def _word_translation(phrase, codes):
     if card:
         result["card"] = card
     return result
+
+
+def _keeps_source_word(phrase, translated):
+    """A translation that still contains the original word was not translated."""
+    lowered = (translated or "").lower()
+    for word in re.findall(r"[a-z]{3,}", (phrase or "").lower()):
+        if re.search(rf"\b{re.escape(word)}\b", lowered):
+            return True
+    return False
+
+
+_GROUNDNUT = {"gnuts", "g-nuts", "g nuts", "ground nut", "groundnut", "groundnuts", "peanut", "peanuts"}
+
+
+def _known_translation(phrase, code):
+    """Food names Google translates as if they were ordinary verbs."""
+    key = re.sub(r"\s+", " ", (phrase or "").strip().lower())
+    if key not in _GROUNDNUT or code != "lg":
+        return ""
+    if key in {"gnuts", "g-nuts", "g nuts"}:
+        return '"gnuts" is a short way of writing groundnuts. In Luganda that is *ebinyebwa*.'
+    return f'The English name "{phrase.strip()}" means the peanut. In Luganda that is *ebinyebwa*.'
 
 
 def _language_name(code):
@@ -3072,11 +3100,40 @@ def _word_card(phrase, code, translated):
 
 
 def _meaning_reply(phrase):
+    gloss = _idiom_gloss(phrase)
+    if gloss:
+        return {"text": f'The expression "{phrase}" means: *{gloss.rstrip(".")}*.'}
     english = _natural_english(phrase)
+    if _plain_letters(english) == _plain_letters(phrase):
+        return {"text": f'I couldn\'t confirm what "{phrase}" means, so I won\'t guess.'}
     return {"text": "\n".join([
         _marked("Expression", phrase),
         _marked("Meaning", english.rstrip(".")),
     ])}
+
+
+def _idiom_gloss(phrase):
+    term = (phrase or "").strip()
+    if not term:
+        return ""
+    try:
+        response = requests.get(
+            "https://en.wiktionary.org/api/rest_v1/page/definition/" + requests.utils.quote(term),
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=12,
+        )
+        if not response.ok:
+            return ""
+        for block in (response.json() or {}).get("en") or []:
+            for item in block.get("definitions") or []:
+                text = re.sub(r"<[^>]+>", "", item.get("definition") or "")
+                text = re.sub(r"\s+", " ", text).strip(" .")
+                if text and text.lower() != term.lower():
+                    text = re.sub(r"^to\s+", "", text, flags=re.IGNORECASE)
+                    return text[:1].upper() + text[1:]
+    except (requests.RequestException, ValueError):
+        return ""
+    return ""
 
 
 def _paragraph_translation(phrase, codes):
