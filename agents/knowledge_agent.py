@@ -4409,10 +4409,7 @@ def how_to_reply(message):
     if not match:
         return None
     goal = re.sub(r"\bbecomes\b", "become", match.group(1).strip(" ."), flags=re.IGNORECASE)
-    lowered = f" {goal.lower()} "
-    for keys, guide in _GUIDES:
-        if any(key in lowered for key in keys):
-            return guide
+    guide = _matching_guide(goal)
     chosen = _how_sources(goal)
     found = [hit for source in chosen if (hit := _source_page(goal, source))]
     page = next((item for item in found if item.get("steps")), None)
@@ -4424,8 +4421,11 @@ def how_to_reply(message):
         notes = _duckduckgo_snippets(message) or _wikipedia_snippet(goal)
         spoken = [note for note in (_spoken_note(note) for note in (notes or [])) if note]
         if not spoken:
-            return "I couldn't confirm that from the public sources."
-        return f"To {goal}, {spoken[0]}"
+            return guide or "I couldn't confirm that from the public sources."
+        lines = [f"To {goal}:", spoken[0]]
+        if guide:
+            lines.extend(["", guide])
+        return "\n\n".join(lines)
     lines = [f"To {goal}:"]
     if _needs_search_intro(goal):
         intro = next(
@@ -4459,7 +4459,19 @@ def how_to_reply(message):
     if extras:
         lines.append("Other guides:")
         lines.extend(f"- [{item['title']}]({item['url']})" for item in extras)
+    if guide:
+        lines.extend(["", guide])
     return {"text": "\n\n".join(lines), "videos": videos}
+
+
+def _matching_guide(goal):
+    """A saved lesson only when the whole phrase is in the question."""
+    lowered = goal.lower()
+    for keys, guide in _GUIDES:
+        for key in keys:
+            if re.search(rf"(?<![a-z]){re.escape(key.strip())}(?![a-z])", lowered):
+                return guide
+    return None
 
 
 def _how_sources(goal):
