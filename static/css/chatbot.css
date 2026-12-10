@@ -762,7 +762,29 @@ body{
   gap: 8px;
   font-size: 0.86rem;
 }
-.bible-book input { accent-color: #fff8f2; }
+.bible-book input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid rgba(255, 248, 242, 0.7);
+  border-radius: 50%;
+  background: transparent;
+  display: grid;
+  place-items: center;
+}
+.bible-book input:checked {
+  border-color: cyan;
+  background: cyan;
+}
+.bible-book input:checked::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  border: solid #2c6578;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translate(-1px, -1px);
+}
 .bible-book.is-off { opacity: 0.75; }
 .bible-hit { display: block; margin: 0 0 10px; }
 .bible-also {
@@ -810,6 +832,32 @@ body{
   border-radius: 8px;
 }
 .bible-tool.is-on { background: #fff8f2; color: var(--efa-sea); }
+.bible-more {
+  margin: 0 4px 0 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.78rem;
+  line-height: 1;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.bible-overview {
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-height .45s ease, opacity .35s ease;
+}
+.bible-overview.is-open {
+  max-height: 280px;
+  opacity: 1;
+  overflow: auto;
+  margin-top: 8px;
+}
+.bible-overview p { margin: 0 0 8px; font-size: 0.92rem; line-height: 1.45; }
+.bible-overview-note { font-size: 0.75rem; opacity: 0.85; }
 .bible-copied {
   position: absolute;
   right: 14px;

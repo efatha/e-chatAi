@@ -215,6 +215,22 @@ def chat_image():
     return Response(upstream.content, mimetype=kind.split(";")[0])
 
 
+@app.route("/bible-more")
+def bible_more():
+    from agents.bible_agent import gateway_overview
+    book = re.sub(r"\s+", " ", str(request.args.get("book") or "")).strip()
+    try:
+        chapter = int(request.args.get("chapter") or 0)
+        start = int(request.args.get("start") or 0)
+        end = int(request.args.get("end") or start)
+    except ValueError:
+        return jsonify({"error": "overview unavailable"}), 404
+    found = gateway_overview(book, chapter, start, end) if book and chapter and start else None
+    if not found:
+        return jsonify({"error": "overview unavailable"}), 404
+    return jsonify(found)
+
+
 @app.route("/bible")
 def bible_now():
     from agents.bible_agent import read_passage

@@ -406,11 +406,13 @@ const renderBible = (card) => {
     <footer class="bible-foot">
       <p>${escapeHtml(card.version_name || "")} · Blue Letter Bible</p>
       <div class="bible-tools">
+        <button type="button" class="bible-more">more</button>
         <button type="button" class="bible-tool" data-act="copy" title="Copy">⧉</button>
         <button type="button" class="bible-tool" data-act="share" title="Share">↗</button>
         <button type="button" class="bible-tool" data-act="pin" title="Save">⌂</button>
       </div>
-    </footer>`;
+    </footer>
+    <div class="bible-overview" hidden></div>`;
   root.dataset.book = card.book || "";
   root.dataset.chapter = card.chapter || "";
   root.dataset.start = card.start || "";
@@ -439,6 +441,36 @@ const renderBible = (card) => {
       data.card.choices = card.choices;
       root.replaceWith(renderBible(data.card));
     });
+  });
+  const more = root.querySelector(".bible-more");
+  const overview = root.querySelector(".bible-overview");
+  more.addEventListener("click", async () => {
+    if (overview.classList.contains("is-open")) {
+      overview.classList.remove("is-open");
+      more.textContent = "more";
+      return;
+    }
+    if (!overview.dataset.loaded) {
+      more.textContent = "more";
+      const query = new URLSearchParams({
+        book: root.dataset.book,
+        chapter: root.dataset.chapter,
+        start: root.dataset.start,
+        end: root.dataset.end,
+      });
+      const response = await fetch(`/bible-more?${query}`);
+      const data = await response.json();
+      if (!response.ok || !data.verses) {
+        overview.textContent = "That overview did not open.";
+      } else {
+        overview.innerHTML = data.verses.map((line) => `<p>${escapeHtml(line)}</p>`).join("")
+          + `<p class="bible-overview-note">Chapter overview · Bible Gateway</p>`;
+      }
+      overview.dataset.loaded = "1";
+    }
+    overview.hidden = false;
+    requestAnimationFrame(() => overview.classList.add("is-open"));
+    more.textContent = "less";
   });
   root.querySelector(".bible-current").addEventListener("click", (event) => {
     event.stopPropagation();
