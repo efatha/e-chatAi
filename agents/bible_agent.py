@@ -122,7 +122,7 @@ _NUMBER = {"first": "1", "second": "2", "third": "3", "i": "1", "ii": "2", "iii"
 _BOOK_RE = "|".join(sorted((re.escape(name) for name in _ALIASES), key=len, reverse=True))
 _REF = re.compile(
     rf"\b(?P<book>{_BOOK_RE})\b\s+(?:chapter\s+)?(?P<chapter>\d{{1,3}})"
-    rf"(?:\s*(?::|verse)\s*(?P<start>\d{{1,3}})(?:\s*[-–]\s*(?P<end>\d{{1,3}}))?)?",
+    rf"(?:\s*(?::|;|verse)\s*(?P<start>\d{{1,3}})(?:\s*[-–]\s*(?P<end>\d{{1,3}}))?)?",
     re.IGNORECASE,
 )
 _QUOTE = re.compile(

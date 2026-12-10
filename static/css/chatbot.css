@@ -2205,6 +2205,18 @@ form.is-recording #message-input {
   width: calc(100% - 54px);
   max-width: calc(100% - 54px);
  }
+ .bible-foot{
+  flex-wrap: wrap;
+  row-gap: 8px;
+ }
+ .bible-foot p{
+  flex: 1 1 100%;
+  white-space: normal;
+ }
+ .bible-tools{
+  width: 100%;
+  justify-content: flex-end;
+ }
  .message-text:has(.xi-board),
  .message-text:has(.standings),
  .message-text:has(.commons-photo){
