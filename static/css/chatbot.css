@@ -755,6 +755,22 @@ body{
   background: transparent;
 }
 .bible-version.is-current, .bible-version:hover { background: rgba(255, 255, 255, 0.16); }
+.bible-books { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 4px; }
+.bible-book {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+.bible-book input { accent-color: #fff8f2; }
+.bible-book.is-off { opacity: 0.75; }
+.bible-hit { display: block; margin: 0 0 10px; }
+.bible-also {
+  margin: 0 0 10px;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: #fff8f2;
+}
 .bible-quote {
   display: block;
   width: 100%;

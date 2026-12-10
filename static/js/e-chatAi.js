@@ -384,7 +384,9 @@ const renderBible = (card) => {
   const menu = versions.map((item) =>
     `<button type="button" class="bible-version${item.label === card.version ? " is-current" : ""}" data-code="${escapeHtml(item.code)}">${escapeHtml(item.label)}</button>`
   ).join("");
-  const quote = (card.verses || []).map((verse) => escapeHtml(verse.text || "")).join(" ");
+  const quote = (card.lines || []).length
+    ? (card.lines || []).map((line) => `<span class="bible-hit">${escapeHtml(line)}</span>`).join("")
+    : `“${(card.verses || []).map((verse) => escapeHtml(verse.text || "")).join(" ")}”`;
   root.innerHTML = `
     <header class="bible-top">
       <p class="bible-ref"><span class="bible-mark" aria-hidden="true">📖</span> ${escapeHtml(label)} <span>·</span> <strong>${escapeHtml(card.reference || "")}</strong></p>
@@ -393,7 +395,13 @@ const renderBible = (card) => {
         <div class="bible-menu" hidden>${menu}</div>
       </div>
     </header>
-    <p class="bible-quote">${quote ? `“${quote}”` : escapeHtml(card.reference || "")}</p>
+    ${(card.choices || []).length ? `<div class="bible-books">${(card.choices || []).map((item, index) => `
+      <label class="bible-book${item.ok ? "" : " is-off"}">
+        <input type="radio" name="bible-book-${escapeHtml(card.chapter || "")}-${escapeHtml(card.start || "")}" value="${escapeHtml(item.book || "")}" ${item.ok && item.book === card.book ? "checked" : ""} ${item.ok ? "" : "disabled"}>
+        <span>${escapeHtml(item.label || "")}</span>
+      </label>`).join("")}</div>` : ""}
+    <p class="bible-quote">${quote || escapeHtml(card.reference || "")}</p>
+    ${card.also ? `<p class="bible-also">${escapeHtml(card.also)}</p>` : ""}
     <a class="bible-link" href="${escapeHtml(card.url || "")}" target="_blank" rel="noopener">${escapeHtml((card.host || "").replace(/^https?:\/\/(www\.)?/, ""))}</a>
     <footer class="bible-foot">
       <p>${escapeHtml(card.version_name || "")} · Blue Letter Bible</p>
@@ -411,6 +419,27 @@ const renderBible = (card) => {
   root.dataset.url = card.url || "";
   const pins = JSON.parse(localStorage.getItem("efa-bible-pins") || "[]");
   if (pins.some((item) => item.url === card.url)) root.querySelector('[data-act="pin"]').classList.add("is-on");
+  root.querySelectorAll(".bible-book input").forEach((input) => {
+    input.addEventListener("change", async () => {
+      if (!input.checked) return;
+      root.querySelector(".bible-quote").textContent = "Loading this book…";
+      const query = new URLSearchParams({
+        book: input.value,
+        chapter: root.dataset.chapter,
+        start: root.dataset.start,
+        end: root.dataset.end,
+        version: root.dataset.version,
+      });
+      const response = await fetch(`/bible?${query}`);
+      const data = await response.json();
+      if (!response.ok || !data.card) {
+        root.querySelector(".bible-quote").textContent = "That book did not open.";
+        return;
+      }
+      data.card.choices = card.choices;
+      root.replaceWith(renderBible(data.card));
+    });
+  });
   root.querySelector(".bible-current").addEventListener("click", (event) => {
     event.stopPropagation();
     const list = root.querySelector(".bible-menu");
@@ -445,6 +474,7 @@ const renderBible = (card) => {
         root.querySelector(".bible-quote").textContent = "That version did not open.";
         return;
       }
+      data.card.choices = card.choices;
       const fresh = renderBible(data.card);
       root.replaceWith(fresh);
     });
@@ -926,7 +956,7 @@ const finishMessage = (incomingMsgDiv) => {
   eChatBody.scrollTo({ top: eChatBody.scrollHeight, behavior: "smooth" });
 };
 
-const escapeHtml = (value) => value
+const escapeHtml = (value) => String(value ?? "")
   .replace(/&/g, "&amp;")
   .replace(/</g, "&lt;")
   .replace(/>/g, "&gt;");

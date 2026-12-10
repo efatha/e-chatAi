@@ -109,6 +109,15 @@ _ALIASES = {
     "revelation": "Revelation", "revelations": "Revelation", "rev": "Revelation",
 }
 
+_FAMILIES = {
+    "peter": ["1 Peter", "2 Peter"],
+    "kings": ["1 Kings", "2 Kings"],
+    "samuel": ["1 Samuel", "2 Samuel"],
+    "chronicles": ["1 Chronicles", "2 Chronicles"],
+    "corinthians": ["1 Corinthians", "2 Corinthians"],
+    "thessalonians": ["1 Thessalonians", "2 Thessalonians"],
+    "timothy": ["1 Timothy", "2 Timothy"],
+}
 _NUMBER = {"first": "1", "second": "2", "third": "3", "i": "1", "ii": "2", "iii": "3"}
 _BOOK_RE = "|".join(sorted((re.escape(name) for name in _ALIASES), key=len, reverse=True))
 _REF = re.compile(
@@ -144,21 +153,39 @@ def _version(code):
     return _VERSIONS[0]
 
 
+def _book_page(name, chapter, verse, version="nkjv"):
+    code, _label, _full = _version(version)
+    page = _PAGE.format(version=code, code=_CODES[name], chapter=chapter, verse=verse)
+    try:
+        response = requests.get(page, headers=_HEADERS, timeout=15)
+        response.raise_for_status()
+    except requests.RequestException:
+        return page, ""
+    return page, response.text
+
+
+def _opened(name, chapter, version="nkjv"):
+    """The chapter the site actually opened, and the verses on that page."""
+    _url, text = _book_page(name, chapter, 1, version)
+    title = re.search(r"<title>\s*([^<(]+)", text or "")
+    loaded = re.search(r"(\d+)\s*$", (title.group(1) if title else "").strip())
+    verses = _chapter_verses(text)
+    return (int(loaded.group(1)) if loaded else 0), verses
+
+
 def read_passage(name, chapter, start, end, version="nkjv"):
     """One passage from Blue Letter Bible in the requested version."""
     code, label, full = _version(version)
     if name not in _CODES or chapter < 1 or start < 1:
         return None
     end = min(end, start + 11)
-    page = _PAGE.format(version=code, code=_CODES[name], chapter=chapter, verse=start)
-    try:
-        response = requests.get(page, headers=_HEADERS, timeout=15)
-        response.raise_for_status()
-    except requests.RequestException:
+    opened, verses = _opened(name, chapter, code)
+    if opened != chapter:
         return None
-    chosen = [item for item in _chapter_verses(response.text) if start <= item[0] <= end]
+    chosen = [item for item in verses if start <= item[0] <= end]
     if not chosen:
         return None
+    page = _PAGE.format(version=code, code=_CODES[name], chapter=chapter, verse=start)
     reference = f"{name} {chapter}:{start}" if start == end else f"{name} {chapter}:{start}-{end}"
     quote = " ".join(text for _number, text in chosen)
     return {
@@ -179,20 +206,69 @@ def read_passage(name, chapter, start, end, version="nkjv"):
     }
 
 
+def _missing(name, chapter, start, version="nkjv"):
+    opened, verses = _opened(name, chapter, version)
+    if opened and opened < chapter:
+        return f"{name} has only {opened} chapters."
+    count = verses[-1][0] if verses else 0
+    if count and start > count:
+        return f"{name} {chapter} has only {count} verses."
+    return f"I couldn't open {name} {chapter}:{start} on Blue Letter Bible just now."
+
+
+def _choice_card(options, chapter, start, version="nkjv"):
+    choices = []
+    first = None
+    for name in options:
+        opened, verses = _opened(name, chapter, version)
+        count = verses[-1][0] if verses else 0
+        if opened and opened < chapter:
+            choices.append({"book": name, "label": f"{name} has only {opened} chapters.", "ok": False})
+            continue
+        if count and start > count:
+            choices.append({"book": name, "label": f"{name} {chapter} has only {count} verses.", "ok": False})
+            continue
+        label = f"{name} {chapter}:{start}"
+        choices.append({"book": name, "label": label, "ok": True, "chapter": chapter, "start": start})
+        if first is None:
+            first = read_passage(name, chapter, start, start, version)
+    if first is None:
+        notes = " ".join(item["label"] for item in choices)
+        return {"text": notes or "I couldn't open that passage."}
+    first["card"]["choices"] = choices
+    picked = next(item for item in choices if item["ok"])
+    first["text"] = f'{picked["label"]} says "{first["card"]["verses"][0]["text"]}"'
+    return first
+
+
 def _passage(question, version="nkjv"):
-    match = _REF.search(_normalize_question(question))
-    if not match or not match.group("start"):
+    asked = _normalize_question(question)
+    match = _REF.search(asked)
+    if match and match.group("start"):
+        name = _ALIASES[match.group("book").lower()]
+        chapter = int(match.group("chapter"))
+        start = int(match.group("start"))
+        end = int(match.group("end") or start)
+        if end < start:
+            start, end = end, start
+        found = read_passage(name, chapter, start, end, version)
+        if found:
+            return found
+        return {"text": _missing(name, chapter, start)}
+    family = re.search(
+        r"\b(?P<book>peter|kings|samuel|chronicles|corinthians|thessalonians|timothy)\b"
+        r"\s+(?:chapter\s+)?(?P<chapter>\d{1,3})(?:\s*(?::|verse)\s*(?P<start>\d{1,3}))?",
+        asked,
+        re.IGNORECASE,
+    )
+    if not family or not family.group("start"):
         return None
-    name = _ALIASES[match.group("book").lower()]
-    chapter = int(match.group("chapter"))
-    start = int(match.group("start"))
-    end = int(match.group("end") or start)
-    if end < start:
-        start, end = end, start
-    found = read_passage(name, chapter, start, end, version)
-    if found:
-        return found
-    return {"text": f"I couldn't open {name} {chapter}:{start} on Blue Letter Bible just now."}
+    return _choice_card(
+        _FAMILIES[family.group("book").lower()],
+        int(family.group("chapter")),
+        int(family.group("start")),
+        version,
+    )
 
 
 def _quoted_words(question):
@@ -228,28 +304,108 @@ def _chapter_verses(page):
     return verses
 
 
+def _search_hits(phrase):
+    """Verses whose wording contains the quoted phrase, from Blue Letter Bible."""
+    session = requests.Session()
+    session.headers.update(_HEADERS)
+    try:
+        opened = session.get(
+            "https://www.blueletterbible.org/search/search.cfm",
+            params={"Criteria": f'"{phrase}"', "t": "NKJV"},
+            timeout=20,
+        )
+        opened.raise_for_status()
+    except requests.RequestException:
+        return []
+    token = re.search(r'name="csrf-token"\s+content="([^"]+)"', opened.text)
+    built = re.search(r"BLB\.Search\.surl = '([^']+)'", opened.text)
+    if not token or not built:
+        return []
+    try:
+        response = session.post(
+            "https://www.blueletterbible.org/cfblb/remoteExtensions/search/mSearchTabs.cfc",
+            params={"method": "getTabContent"},
+            data={
+                "searchTab": "primary",
+                "sURL": built.group(1),
+                "Page": "1",
+                "bookNumFilter": "0",
+                "csrfToken": token.group(1),
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+    except requests.RequestException:
+        return []
+    page = html.unescape(response.text)
+    page = re.sub(r"<char code='0a'/>", "\n", page)
+    short = {code: name for name, code in _CODES.items()}
+    wanted = _plain(phrase)
+    hits = []
+    seen = set()
+    pattern = re.compile(
+        r'href="/[a-z0-9]+/([a-z0-9]+)/(\d+)/(\d+)/[^"]*" class="hide-for-tablet">'
+        r'.*?<span class="hide-for-tablet"> - </span>(.*?)</div>',
+        re.S,
+    )
+    for code, chapter, verse, body in pattern.findall(page):
+        name = short.get(code)
+        text = re.sub(r"<[^>]+>", "", body)
+        text = html.unescape(text)
+        text = re.sub(r"\s*[GH]\d+", "", text)
+        text = re.sub(r"\[fn\]", "", text)
+        text = re.sub(r"\s+", " ", text).strip(" \"“”")
+        key = (name, int(chapter), int(verse))
+        if not name or not text or key in seen or wanted not in _plain(text):
+            continue
+        seen.add(key)
+        hits.append((name, int(chapter), int(verse), text))
+        if len(hits) == 5:
+            break
+    return hits
+
+
 def _phrase(question):
     if not _QUOTE.search(question):
         return None
     words = _quoted_words(question)
     tokens = words.split()
     if len([word for word in tokens if len(word) > 2]) < 2:
-        return "Quote a few words from the verse, and I will look for that passage."
+        return {"text": "Quote a few words from the verse, and I will look for that passage."}
     shown = " ".join(tokens[:12])
-    link = _FIND.format(phrase=requests.utils.quote(shown))
-    return {
-        "text": f'New King James Version matches for "{shown}".',
-        "card": {
-            "reference": f'"{shown}"',
-            "version": "NKJV",
-            "version_name": "New King James Version",
-            "versions": [{"code": item[0], "label": item[1]} for item in _VERSIONS],
-            "verses": [],
-            "search": shown,
-            "url": link,
-            "host": link.replace("https://", ""),
-        },
-    }
+    hits = _search_hits(shown)
+    if not hits:
+        return {"text": f'I couldn\'t find "{shown}" in the New King James Version.'}
+    name, chapter, verse, text = hits[0]
+    found = read_passage(name, chapter, verse, verse, "nkjv")
+    if not found:
+        found = {
+            "text": f'{name} {chapter}:{verse} says "{text}"',
+            "card": {
+                "reference": f"{name} {chapter}:{verse}",
+                "book": name,
+                "chapter": chapter,
+                "start": verse,
+                "end": verse,
+                "version": "NKJV",
+                "version_name": "New King James Version",
+                "versions": [{"code": item[0], "label": item[1]} for item in _VERSIONS],
+                "verses": [{"verse": verse, "text": text}],
+                "url": _PAGE.format(version="nkjv", code=_CODES[name], chapter=chapter, verse=verse),
+                "host": "",
+            },
+        }
+    says = f'{name} {chapter}:{verse} says "{text}"'
+    others = [f"{item[0]} {item[1]}:{item[2]}" for item in hits[1:]]
+    also = ""
+    if others:
+        also = f'The words "{shown}" are also written in {", ".join(others)}.'
+    found["text"] = says if not also else f"{says}\n{also}"
+    if found.get("card") is not None:
+        found["card"]["also"] = also
+        if not found["card"].get("host"):
+            found["card"]["host"] = (found["card"].get("url") or "").replace("https://www.", "").replace("https://", "")
+    return found
 
 
 def bible_reply(message):
