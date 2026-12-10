@@ -10,6 +10,7 @@ from agents.independent_agent import (
     code_reply,
     uncertain_subject,
 )
+from agents.bible_agent import bible_reply
 from agents.book_agent import BookAgent
 from agents.knowledge_agent import (
     described_pair,
@@ -507,6 +508,17 @@ def answer_question(
                 "image_text": seen.get("lines") or "",
                 "image_reply": body,
             }
+    if text and not has_file:
+        scripture = bible_reply(text)
+        if scripture:
+            result = {
+                "response": _with_name(scripture["text"], username) if isinstance(scripture, dict) else _with_name(scripture, username),
+                "source": "knowledge",
+                "provider": "blue-letter-bible",
+            }
+            if isinstance(scripture, dict) and scripture.get("card"):
+                result["bible"] = scripture["card"]
+            return result
     if text and not has_file and image_question(text) and (previous_image or previous_reply):
         return {
             "response": _with_name(

@@ -375,6 +375,128 @@ const renderCommons = (photo) => {
   return figure;
 };
 
+const renderBible = (card) => {
+  const root = document.createElement("article");
+  root.className = "bible-card";
+  const name = new URLSearchParams(window.location.search).get("name") || "";
+  const label = name ? name.charAt(0).toUpperCase() + name.slice(1) : "e-chat";
+  const versions = card.versions || [];
+  const menu = versions.map((item) =>
+    `<button type="button" class="bible-version${item.label === card.version ? " is-current" : ""}" data-code="${escapeHtml(item.code)}">${escapeHtml(item.label)}</button>`
+  ).join("");
+  const quote = (card.verses || []).map((verse) => escapeHtml(verse.text || "")).join(" ");
+  root.innerHTML = `
+    <header class="bible-top">
+      <p class="bible-ref"><span class="bible-mark" aria-hidden="true">📖</span> ${escapeHtml(label)} <span>·</span> <strong>${escapeHtml(card.reference || "")}</strong></p>
+      <div class="bible-picker">
+        <button type="button" class="bible-current" aria-haspopup="listbox">${escapeHtml(card.version || "NKJV")}</button>
+        <div class="bible-menu" hidden>${menu}</div>
+      </div>
+    </header>
+    <p class="bible-quote">${quote ? `“${quote}”` : escapeHtml(card.reference || "")}</p>
+    <a class="bible-link" href="${escapeHtml(card.url || "")}" target="_blank" rel="noopener">${escapeHtml((card.host || "").replace(/^https?:\/\/(www\.)?/, ""))}</a>
+    <footer class="bible-foot">
+      <p>${escapeHtml(card.version_name || "")} · Blue Letter Bible</p>
+      <div class="bible-tools">
+        <button type="button" class="bible-tool" data-act="copy" title="Copy">⧉</button>
+        <button type="button" class="bible-tool" data-act="share" title="Share">↗</button>
+        <button type="button" class="bible-tool" data-act="pin" title="Save">⌂</button>
+      </div>
+    </footer>`;
+  root.dataset.book = card.book || "";
+  root.dataset.chapter = card.chapter || "";
+  root.dataset.start = card.start || "";
+  root.dataset.end = card.end || "";
+  root.dataset.version = (card.version || "nkjv").toLowerCase();
+  root.dataset.url = card.url || "";
+  const pins = JSON.parse(localStorage.getItem("efa-bible-pins") || "[]");
+  if (pins.some((item) => item.url === card.url)) root.querySelector('[data-act="pin"]').classList.add("is-on");
+  root.querySelector(".bible-current").addEventListener("click", (event) => {
+    event.stopPropagation();
+    const list = root.querySelector(".bible-menu");
+    list.hidden = !list.hidden;
+  });
+  root.querySelectorAll(".bible-version").forEach((button) => {
+    button.addEventListener("click", async () => {
+      root.querySelector(".bible-menu").hidden = true;
+      const code = button.dataset.code;
+      if (card.search) {
+        const next = new URL(root.dataset.url);
+        next.searchParams.set("t", code.toUpperCase());
+        root.dataset.url = next.toString();
+        root.querySelector(".bible-link").href = next.toString();
+        root.querySelector(".bible-link").textContent = (next.host + next.pathname).replace(/^www\./, "");
+        root.querySelector(".bible-current").textContent = button.textContent;
+        const full = root.querySelector(".bible-foot p");
+        full.textContent = `${button.textContent} · Blue Letter Bible`;
+        return;
+      }
+      root.querySelector(".bible-quote").textContent = "Loading this version…";
+      const query = new URLSearchParams({
+        book: root.dataset.book,
+        chapter: root.dataset.chapter,
+        start: root.dataset.start,
+        end: root.dataset.end,
+        version: code,
+      });
+      const response = await fetch(`/bible?${query}`);
+      const data = await response.json();
+      if (!response.ok || !data.card) {
+        root.querySelector(".bible-quote").textContent = "That version did not open.";
+        return;
+      }
+      const fresh = renderBible(data.card);
+      root.replaceWith(fresh);
+    });
+  });
+  root.querySelector('[data-act="copy"]').addEventListener("click", async () => {
+    const line = root.querySelector(".bible-quote").textContent;
+    try {
+      await navigator.clipboard.writeText(line);
+    } catch (error) {
+      return;
+    }
+    let note = root.querySelector(".bible-copied");
+    if (!note) {
+      note = document.createElement("span");
+      note.className = "bible-copied";
+      note.textContent = "Copied";
+      root.appendChild(note);
+    }
+    note.classList.remove("is-on");
+    void note.offsetWidth;
+    note.classList.add("is-on");
+    clearTimeout(note._hide);
+    note._hide = setTimeout(() => note.classList.remove("is-on"), 1400);
+  });
+  root.querySelector('[data-act="share"]').addEventListener("click", async () => {
+    const payload = { title: root.querySelector(".bible-ref").textContent, url: root.dataset.url };
+    if (navigator.share) await navigator.share(payload);
+    else await navigator.clipboard.writeText(root.dataset.url);
+  });
+  root.querySelector('[data-act="pin"]').addEventListener("click", (event) => {
+    const button = event.currentTarget;
+    const saved = JSON.parse(localStorage.getItem("efa-bible-pins") || "[]");
+    const key = root.dataset.url;
+    const next = saved.filter((item) => item.url !== key);
+    if (!button.classList.contains("is-on")) {
+      next.unshift({
+        url: key,
+        reference: card.reference,
+        version: root.querySelector(".bible-current").textContent,
+        text: root.querySelector(".bible-quote").textContent,
+      });
+    }
+    localStorage.setItem("efa-bible-pins", JSON.stringify(next.slice(0, 30)));
+    button.classList.toggle("is-on");
+  });
+  document.addEventListener("click", () => {
+    const list = root.querySelector(".bible-menu");
+    if (list) list.hidden = true;
+  });
+  return root;
+};
+
 const renderTranslation = (card) => {
   const root = document.createElement("div");
   root.className = "translate-card";
@@ -693,6 +815,12 @@ const renderStoredMessage = (item) => {
     else host.appendChild(figure);
   });
   appendSearchNote(element.querySelector(".message-text"), peeled.note);
+  if (item.bible) {
+    const host = element.querySelector(".message-text");
+    host.classList.add("bible-bubble");
+    host.textContent = "";
+    host.appendChild(renderBible(item.bible));
+  }
   if (item.translation) element.querySelector(".message-text").appendChild(renderTranslation(item.translation));
   if (item.sports && item.sports.kind === "standing") {
     element.classList.add("has-standings");
@@ -745,7 +873,7 @@ const ensureConversation = (firstMessage) => {
   return thread;
 };
 
-const addThreadMessage = (conversationId, role, content, dictionary, weather, commons, translation, sports, portrait, videos) => {
+const addThreadMessage = (conversationId, role, content, dictionary, weather, commons, translation, sports, portrait, videos, bible) => {
   const threads = readThreads();
   const index = threads.findIndex((thread) => thread.id === conversationId);
   if (index < 0) return;
@@ -758,6 +886,7 @@ const addThreadMessage = (conversationId, role, content, dictionary, weather, co
   if (sports) message.sports = sports;
   if (portrait) message.portrait = portrait;
   if (videos) message.videos = videos;
+  if (bible) message.bible = bible;
   threads[index].messages.push(message);
   threads[index].updatedAt = new Date().toISOString();
   const [updated] = threads.splice(index, 1);
@@ -978,6 +1107,11 @@ const generateEchatResponse = async (incomingMsgDiv, conversationId, sentMessage
           msgElement.style.color = "#fff8f2";
         }
       }
+      if (data.bible) {
+        msgElement.classList.add("bible-bubble");
+        msgElement.textContent = "";
+        msgElement.appendChild(renderBible(data.bible));
+      }
       if (data.weather) {
         msgElement.classList.add("weather-bubble");
         msgElement.appendChild(renderWeather(data.weather));
@@ -1047,7 +1181,7 @@ const generateEchatResponse = async (incomingMsgDiv, conversationId, sentMessage
         }
       }
       finishMessage(incomingMsgDiv);
-      addThreadMessage(conversationId, "assistant", data.response, data.dictionary, data.weather, data.commons, data.translation, data.sports, data.portrait, data.videos);
+      addThreadMessage(conversationId, "assistant", data.response, data.dictionary, data.weather, data.commons, data.translation, data.sports, data.portrait, data.videos, data.bible);
       return;
     }
     throw new Error(data.error || "Backend returned no answer.");

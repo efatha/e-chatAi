@@ -411,16 +411,14 @@ body{
 }
 
 .header-info .chatbot-logo img{
- height:40px; 
- width:40px;
+ height: 40px;
+ width: 40px;
  object-fit: cover;
  border-radius: 50%;
  box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
  padding: 6px;
  flex-shrink: 0;
- background:var(--efa-code-color);
- border-radius: 50%;
- width:100%;
+ background: var(--efa-code-color);
 }
 .header-info .logo-text{
   background: linear-gradient(to right,pink,cyan);
@@ -668,6 +666,152 @@ body{
   font-size: 0.72rem;
   letter-spacing: 0.04em;
   text-transform: lowercase;
+}
+.chat-body .message:has(.bible-card) {
+  align-items: flex-start;
+  width: 100%;
+}
+.chat-body .message .message-text.bible-bubble {
+  flex: 1 1 auto;
+  width: min(520px, calc(100% - 62px));
+  max-width: min(520px, calc(100% - 62px));
+  min-width: 0;
+  padding: 0;
+  overflow: visible;
+  overflow-wrap: normal;
+  word-break: normal;
+  background: transparent;
+}
+.bible-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  box-sizing: border-box;
+  position: relative;
+  z-index: 2;
+  background: linear-gradient(165deg, #4e94a8, var(--efa-sea) 58%, #2c6578);
+  color: #fff8f2;
+  border-radius: 18px;
+  padding: 14px 16px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+.bible-top, .bible-foot, .bible-tools, .bible-picker {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.bible-top, .bible-foot { justify-content: space-between; gap: 10px; }
+.bible-ref {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.92rem;
+  white-space: nowrap;
+}
+.bible-ref strong { font-size: 1rem; }
+.bible-picker { position: relative; flex: 0 0 auto; }
+.bible-current, .bible-version, .bible-tool {
+  border: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff8f2;
+  cursor: pointer;
+}
+.bible-current {
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+}
+.bible-menu {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  min-width: 74px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 4px;
+  border-radius: 12px;
+  background: #2f6d82;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+.bible-menu[hidden] { display: none; }
+.bible-menu {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 248, 242, 0.55) transparent;
+}
+.bible-menu::-webkit-scrollbar { width: 3px; }
+.bible-menu::-webkit-scrollbar-track { background: transparent; }
+.bible-menu::-webkit-scrollbar-thumb {
+  background: rgba(255, 248, 242, 0.55);
+  border-radius: 999px;
+}
+.bible-menu::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+.bible-version {
+  border-radius: 8px;
+  padding: 6px 8px;
+  text-align: left;
+  background: transparent;
+}
+.bible-version.is-current, .bible-version:hover { background: rgba(255, 255, 255, 0.16); }
+.bible-quote {
+  display: block;
+  width: 100%;
+  margin: 14px 0 12px;
+  font-size: 1.2rem;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.chat-body .message .message-text.bible-bubble a.bible-link {
+  display: inline-flex;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff8f2;
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+.bible-foot {
+  margin-top: 12px;
+  font-size: 0.78rem;
+  opacity: 0.92;
+}
+.bible-foot p {
+  margin: 0;
+  white-space: nowrap;
+}
+.bible-tools { flex: 0 0 auto; gap: 4px; }
+.bible-tool {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.bible-tool.is-on { background: #fff8f2; color: var(--efa-sea); }
+.bible-copied {
+  position: absolute;
+  right: 14px;
+  bottom: 46px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #1f8a42;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity .35s ease, transform .35s ease;
+}
+.bible-copied.is-on {
+  opacity: 1;
+  transform: translateY(0);
 }
 .chat-body .message .message-text.weather-bubble {
   width: min(400px, 78%);
@@ -1851,6 +1995,9 @@ form.is-recording #message-input {
   .chat-body .message .message-text{
     max-width: 56%;
   }
+  .chat-body .message .message-text.bible-bubble{
+    max-width: min(520px, calc(100% - 62px));
+  }
   .chat-body .message .message-text:has(.xi-board){
     max-width: 86%;
   }
@@ -1989,6 +2136,7 @@ form.is-recording #message-input {
  .chat-body .user-message .message-text{
   max-width: 82%;
  }
+ .chat-body .message .message-text.bible-bubble,
  .chat-body .message .message-text.weather-bubble{
   width: calc(100% - 54px);
   max-width: calc(100% - 54px);
