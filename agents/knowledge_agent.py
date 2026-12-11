@@ -5598,20 +5598,22 @@ def _m49_row(name):
 
 
 def _wb_indicator(iso2, code):
+    """Latest World Bank row that actually has a number. A blank newest year is skipped."""
     try:
         response = requests.get(
             f"https://api.worldbank.org/v2/country/{iso2}/indicator/{code}",
-            params={"format": "json", "mrv": 1},
+            params={"format": "json", "mrv": 8},
             headers={"User-Agent": WIKI_USER_AGENT},
             timeout=16,
         )
         response.raise_for_status()
-        row = response.json()[1][0]
+        rows = response.json()[1] or []
     except (requests.RequestException, ValueError, IndexError, KeyError, TypeError):
         return None
-    if row.get("value") in (None, ""):
-        return None
-    return row
+    for row in rows:
+        if row.get("value") not in (None, ""):
+            return row
+    return None
 
 
 def _money(value):
@@ -5658,6 +5660,336 @@ def _maps(query):
     return "https://www.google.com/maps/search/?api=1&query=" + requests.utils.quote(query)
 
 
+_COMPARE_SERIES = (
+    ("GDP", "NY.GDP.MKTP.CD", "money", 1),
+    ("GDP per person", "NY.GDP.PCAP.CD", "money", 1),
+    ("Real GDP growth", "NY.GDP.MKTP.KD.ZG", "percent", 1),
+    ("Inflation", "FP.CPI.TOTL.ZG", "percent", -1),
+    ("Services share of GDP", "NV.SRV.TOTL.ZS", "percent", 1),
+    ("Agriculture share of GDP", "NV.AGR.TOTL.ZS", "percent", 0),
+    ("Foreign investment", "BX.KLT.DINV.WD.GD.ZS", "percent", 1),
+    ("Government debt", "GC.DOD.TOTL.GD.ZS", "percent", -1),
+    ("Life expectancy", "SP.DYN.LE00.IN", "years", 1),
+    ("Electricity access", "EG.ELC.ACCS.ZS", "percent", 1),
+    ("Internet users", "IT.NET.USER.ZS", "percent", 1),
+    ("Poverty at $2.15 a day", "SI.POV.DDAY", "percent", -1),
+    ("Unemployment", "SL.UEM.TOTL.ZS", "percent", -1),
+    ("Homicides per 100,000", "VC.IHR.PSRC.P5", "number", -1),
+)
+
+
+def _compare_number(kind, value):
+    number = float(value)
+    if kind == "money":
+        return _money(number)
+    if kind == "percent":
+        return f"{number:.1f}%"
+    if kind == "years":
+        return f"{number:.1f} years"
+    return f"{number:.2f}"
+
+
+def _compare_sides(question):
+    asked = re.sub(r"\s+", " ", (question or "")).strip()
+    match = re.search(
+        r"\b(?:compare|comparison of|comparison between|difference between|best country between)\s+(.+?)\s+(?:and|vs\.?|versus|with)\s+(.+)",
+        asked,
+        re.I,
+    )
+    if not match:
+        return None
+    sides = []
+    for part in (match.group(1), match.group(2)):
+        part = re.sub(r"\b(in|on|for|about)\s+(the\s+)?(economy|economies|travel|tourism|security|development)\b.*$", "", part, flags=re.I)
+        part = re.sub(r"^(?:a|an|the)\s+", "", part.strip(" ?."), flags=re.I)
+        if part:
+            sides.append(part)
+    if len(sides) != 2 or sides[0].lower() == sides[1].lower():
+        return None
+    return sides
+
+
+def _series(rows, label):
+    return next((row for row in rows if row["label"] == label), None)
+
+
+def _named(row, side):
+    """'62.0 billion (2025)' for one side, or an empty string when that side has no number."""
+    if not row or row.get(side) is None:
+        return ""
+    return f"{row[side + '_text']} ({row[side + '_year']})"
+
+
+def _country_story(left, right, rows, best):
+    def who(row):
+        if not row or row["ahead"] not in {"left", "right"}:
+            return None, None
+        winner = left if row["ahead"] == "left" else right
+        loser = right if row["ahead"] == "left" else left
+        return winner, loser
+
+    gdp = _series(rows, "GDP")
+    each = _series(rows, "GDP per person")
+    growth = _series(rows, "Real GDP growth")
+    prices = _series(rows, "Inflation")
+    services = _series(rows, "Services share of GDP")
+    farms = _series(rows, "Agriculture share of GDP")
+    debt = _series(rows, "Government debt")
+    power = _series(rows, "Electricity access")
+    net = _series(rows, "Internet users")
+    poor = _series(rows, "Poverty at $2.15 a day")
+    jobs = _series(rows, "Unemployment")
+    safe = _series(rows, "Homicides per 100,000")
+    parts = []
+    bigger, smaller = who(gdp)
+    if bigger and gdp["left"] and gdp["right"] and min(gdp["left"], gdp["right"]) > 0:
+        times = max(gdp["left"], gdp["right"]) / min(gdp["left"], gdp["right"])
+        scale = "about twice" if 1.7 <= times <= 2.3 else f"about {times:.1f} times"
+        parts.append(
+            f"{bigger['name']} has the larger economy, {scale} {smaller['name']}'s output: "
+            f"{_named(gdp, 'left') if bigger is left else _named(gdp, 'right')} against "
+            f"{_named(gdp, 'right') if bigger is left else _named(gdp, 'left')}."
+        )
+    if each and each["ahead"] in {"left", "right"}:
+        rich, lean = who(each)
+        parts.append(
+            f"Income per person is also higher in {rich['name']} ({_named(each, 'left') if rich is left else _named(each, 'right')}) "
+            f"than in {lean['name']} ({_named(each, 'right') if rich is left else _named(each, 'left')}). "
+            "That usually means higher earnings and higher everyday prices, not a measured cost-of-living index."
+        )
+    if growth and growth["left"] is not None and growth["right"] is not None:
+        faster, slower = who(growth)
+        parts.append(
+            f"On the latest real GDP growth figures, {faster['name']} is expanding faster "
+            f"({_named(growth, 'left') if faster is left else _named(growth, 'right')}) than "
+            f"{slower['name']} ({_named(growth, 'right') if faster is left else _named(growth, 'left')}). "
+            "These are published past years, not a forecast."
+        )
+    if services and services["left"] is not None and services["right"] is not None:
+        line = (
+            f"Services are {_named(services, 'left').split(' (')[0]} of {left['name']}'s GDP and "
+            f"{_named(services, 'right').split(' (')[0]} of {right['name']}'s."
+        )
+        if farms and farms["left"] is not None and farms["right"] is not None:
+            line += (
+                f" Agriculture is {_named(farms, 'left').split(' (')[0]} in {left['name']} and "
+                f"{_named(farms, 'right').split(' (')[0]} in {right['name']}."
+            )
+        parts.append(line)
+    if prices and prices["ahead"] in {"left", "right"}:
+        calmer, hotter = who(prices)
+        parts.append(
+            f"Inflation is lower in {calmer['name']} ({_named(prices, 'left') if calmer is left else _named(prices, 'right')}) "
+            f"than in {hotter['name']} ({_named(prices, 'right') if calmer is left else _named(prices, 'left')})."
+        )
+    if debt and debt["ahead"] in {"left", "right"}:
+        lighter, heavier = who(debt)
+        parts.append(
+            f"Government debt is lower, relative to GDP, in {lighter['name']} "
+            f"({_named(debt, 'left') if lighter is left else _named(debt, 'right')}) than in {heavier['name']} "
+            f"({_named(debt, 'right') if lighter is left else _named(debt, 'left')})."
+        )
+    daily = []
+    for label, row in (("electricity access", power), ("internet use", net), ("the poverty rate", poor), ("unemployment", jobs), ("the homicide rate", safe)):
+        winner, loser = who(row)
+        if winner:
+            daily.append(f"{winner['name']} is stronger on {label} ({_named(row, 'left') if winner is left else _named(row, 'right')} against {_named(row, 'right') if winner is left else _named(row, 'left')})")
+    if daily:
+        parts.append("For day-to-day conditions, " + "; ".join(daily) + ".")
+    left_m49 = _m49_row(left.get("name") or "")
+    right_m49 = _m49_row(right.get("name") or "")
+    if left_m49 and right_m49 and left_m49.get("landlocked") != right_m49.get("landlocked"):
+        locked = left if left_m49.get("landlocked") else right
+        coast = right if left_m49.get("landlocked") else left
+        parts.append(
+            f"{locked['name']} is landlocked, with its capital in {locked.get('capitalCity') or 'the capital'}. "
+            f"{coast['name']} is not landlocked, with its capital in {coast.get('capitalCity') or 'the capital'}."
+        )
+    elif left.get("capitalCity") and right.get("capitalCity"):
+        parts.append(f"The capitals on the World Bank list are {left['capitalCity']} and {right['capitalCity']}.")
+    if not parts:
+        return f"{left['name']} and {right['name']} are both on the World Bank list, but the comparison series returned no paired numbers."
+    if best and bigger and each and each["ahead"] in {"left", "right"}:
+        rich, _lean = who(each)
+        other = right if rich is left else left
+        parts.append(
+            f"Choose {other['name']} if you want the smaller economy"
+            + (f" and the faster recent growth" if growth and who(growth)[0] is other else "")
+            + (f", along with lower inflation" if prices and who(prices)[0] is other else "")
+            + f". Choose {rich['name']} if you want the larger economy, higher income per person"
+            + (", wider electricity access" if power and who(power)[0] is rich else "")
+            + (", and wider internet use" if net and who(net)[0] is rich else "")
+            + "."
+        )
+    if best:
+        opening = (
+            f"There is no single best country between {left['name']} and {right['name']}. "
+            "The better choice depends on the goal.\n\n"
+        )
+        closing = "\n\nAre you comparing them for living, work, or travel?"
+    else:
+        opening = ""
+        closing = ""
+    return opening + "\n\n".join(parts) + closing
+
+
+def _country_comparison(left_name, right_name, best=False):
+    left = _country_record(left_name)
+    right = _country_record(right_name)
+    if not left or not right:
+        return None
+    rows = []
+    for label, code, kind, direction in _COMPARE_SERIES:
+        left_row = _wb_indicator(left["iso2Code"], code)
+        right_row = _wb_indicator(right["iso2Code"], code)
+        left_value = None if not left_row else float(left_row["value"])
+        right_value = None if not right_row else float(right_row["value"])
+        ahead = ""
+        if direction and left_value is not None and right_value is not None:
+            if left_value == right_value:
+                ahead = "tie"
+            elif (left_value - right_value) * direction > 0:
+                ahead = "left"
+            else:
+                ahead = "right"
+        left_text = "No figure" if left_value is None else f"{_compare_number(kind, left_value)} ({left_row.get('date')})"
+        right_text = "No figure" if right_value is None else f"{_compare_number(kind, right_value)} ({right_row.get('date')})"
+        rows.append({
+            "label": label,
+            "left": left_text,
+            "right": right_text,
+            "left_value": left_value,
+            "right_value": right_value,
+            "left_text": _compare_number(kind, left_value) if left_value is not None else "",
+            "right_text": _compare_number(kind, right_value) if right_value is not None else "",
+            "left_year": "" if not left_row else str(left_row.get("date") or ""),
+            "right_year": "" if not right_row else str(right_row.get("date") or ""),
+            "ahead": ahead,
+            "better": "higher" if direction > 0 else "lower" if direction < 0 else "",
+        })
+    story_rows = []
+    for row in rows:
+        story_rows.append({
+            **row,
+            "left": row["left_value"],
+            "right": row["right_value"],
+        })
+    text = _country_story(left, right, story_rows, best)
+    gdp = _series(story_rows, "GDP")
+    growth = _series(story_rows, "Real GDP growth")
+    insight = ""
+    if gdp and gdp.get("ahead") in {"left", "right"}:
+        larger = left["name"] if gdp["ahead"] == "left" else right["name"]
+        smaller = right["name"] if gdp["ahead"] == "left" else left["name"]
+        insight = f"{larger} has the larger economy."
+        if growth and growth.get("ahead") in {"left", "right"}:
+            faster = left["name"] if growth["ahead"] == "left" else right["name"]
+            year = growth["left_year"] if faster == left["name"] else growth["right_year"]
+            insight += f" {faster} shows the stronger recent growth" + (f" in {year}." if year else ".")
+        else:
+            insight += f" {smaller} is smaller on total output."
+    return {
+        "text": text + "\n\nSource: [World Bank](https://data.worldbank.org/) and [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/).",
+        "provider": "worldbank",
+        "focus": {"place": left["name"], "kind": "comparison", "other": right["name"]},
+        "card": {
+            "left": left["name"],
+            "right": right["name"],
+            "leftCode": left.get("iso2Code") or "",
+            "rightCode": right.get("iso2Code") or "",
+            "insight": insight,
+            "rows": [
+                {
+                    "label": row["label"],
+                    "left": row["left"],
+                    "right": row["right"],
+                    "leftValue": row["left_value"],
+                    "rightValue": row["right_value"],
+                    "ahead": row["ahead"],
+                }
+                for row in rows if row["better"]
+            ],
+        },
+    }
+
+
+def _gloss(word):
+    try:
+        response = requests.get(
+            "https://en.wiktionary.org/api/rest_v1/page/definition/" + requests.utils.quote(word),
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=12,
+        )
+        if not response.ok:
+            return None
+        senses = []
+        for block in (response.json() or {}).get("en") or []:
+            part = (block.get("partOfSpeech") or "").strip()
+            for item in (block.get("definitions") or [])[:8]:
+                text = re.sub(r"<[^>]+>", "", item.get("definition") or "")
+                text = re.sub(r"\s+", " ", text).strip()
+                if text:
+                    senses.append({"part": part, "text": text})
+    except (requests.RequestException, ValueError):
+        return None
+    chosen = next((sense for sense in senses if re.search(r"programming language|computer language", sense["text"], re.I)), None)
+    if not chosen:
+        chosen = next((sense for sense in senses if sense["part"].lower() == "adjective"), None)
+    return chosen or (senses[0] if senses else None)
+
+
+def _word_comparison(left, right):
+    if " " in left or " " in right:
+        return None
+    sides = []
+    for word in (left, right):
+        chosen = _gloss(word)
+        if not chosen:
+            return None
+        part = chosen.get("part") or "word"
+        sides.append(f"{word} ({part}): {chosen['text']}")
+    return {
+        "text": (
+            f"{left} and {right} are different words.\n\n"
+            f"{sides[0]}\n{sides[1]}\n\n"
+            "Source: [Wiktionary](https://en.wiktionary.org/)."
+        ),
+        "provider": "wiktionary",
+        "focus": {"topic": f"{left} and {right}", "kind": "comparison"},
+    }
+
+
+def compare_reply(question):
+    """Country figures, or two dictionary words. Sports comparisons stay with the sports agent."""
+    sides = _compare_sides(question)
+    if not sides:
+        return None
+    countries = _country_comparison(sides[0], sides[1], best=bool(re.search(r"\bbest\b", question or "", re.I)))
+    if countries:
+        return countries
+    if _country_record(sides[0]) or _country_record(sides[1]):
+        return None
+    words = _word_comparison(sides[0], sides[1])
+    if words and all(re.search(r"\(Adjective\)", line) for line in words["text"].splitlines() if line[:1].islower() or line[:1].isalpha() and "(" in line):
+        if words["text"].count("(Adjective)") == 2:
+            return words
+    topics = []
+    for side in sides:
+        note = wikipedia_summary(side, question)
+        if not note or "may refer to" in note.lower():
+            topics = []
+            break
+        sentence = re.split(r"(?<=[.!?])\s+", note.strip())
+        topics.append(" ".join(sentence[:2]))
+    if len(topics) == 2:
+        return {
+            "text": f"{sides[0]} and {sides[1]}\n\n{topics[0]}\n\n{topics[1]}",
+            "provider": "wikipedia",
+            "focus": {"topic": f"{sides[0]} and {sides[1]}", "kind": "comparison"},
+        }
+    return words
+
+
 def _year_followup(year, focus):
     kind = (focus or {}).get("kind")
     place = (focus or {}).get("place") or ""
@@ -5688,7 +6020,7 @@ def _year_followup(year, focus):
     country = _country_record(place)
     if not country:
         return None
-    code = "NY.GDP.MKTP.CD" if kind == "economy" else "SP.POP.TOTL"
+    code = {"economy": "NY.GDP.MKTP.CD", "life-expectancy": "SP.DYN.LE00.IN"}.get(kind, "SP.POP.TOTL")
     try:
         response = requests.get(
             f"https://api.worldbank.org/v2/country/{country['iso2Code']}/indicator/{code}",
@@ -5711,6 +6043,8 @@ def _year_followup(year, focus):
         return {"text": f"The World Bank has no {year} figure for {country['name']}.", "focus": focus}
     if kind == "economy":
         text = f"{country['name']}'s GDP in {row['date']} is {_money(row['value'])}."
+    elif kind == "life-expectancy":
+        text = f"{country['name']}'s life expectancy at birth in {row['date']} is {float(row['value']):.1f} years."
     else:
         text = f"{country['name']}'s population in {row['date']} is {int(row['value']):,}."
     return {
@@ -5724,8 +6058,22 @@ def official_place_reply(question, focus=None, conversation=None):
     asked = re.sub(r"\s+", " ", (question or "")).strip()
     lowered = asked.lower()
     year_follow = re.search(r"\bwhat about\s+((?:19|20)\d{2})\b", lowered)
-    if year_follow and (focus or {}).get("kind") in {"economy", "largest-economy", "population", "largest-population"}:
+    if year_follow and (focus or {}).get("kind") in {"economy", "largest-economy", "population", "largest-population", "life-expectancy"}:
         return _year_followup(year_follow.group(1), focus)
+    place_follow = re.search(r"\bwhat about\s+(.+?)\s*[?.!]*$", asked, re.I)
+    follow_kind = (focus or {}).get("kind")
+    for item in reversed(conversation or []):
+        if not isinstance(item, dict) or item.get("role") not in (None, "assistant"):
+            continue
+        previous = str(item.get("content") or item.get("response") or item.get("text") or "")
+        if re.search(r"life expectancy", previous, re.I):
+            follow_kind = "life-expectancy"
+        break
+    if place_follow and follow_kind in {"economy", "population", "life-expectancy"}:
+        target = place_follow.group(1).strip(" ?.")
+        topic = {"economy": "economy", "population": "population", "life-expectancy": "life expectancy"}[follow_kind]
+        asked = f"what is {target} {topic}"
+        lowered = asked.lower()
     listed = re.search(
         r"\bwhat are the\s+(?:cites|cities|towns)\s+(?:in|of)\s+(.+?)\s*[?.!]*$",
         asked,
@@ -5867,10 +6215,15 @@ def official_place_reply(question, focus=None, conversation=None):
             )
         if re.search(r"\blife expectancy\b", lowered):
             row = _wb_indicator(country["iso2Code"], "SP.DYN.LE00.IN")
-            lines.append(
-                f"Life expectancy at birth, {row['date']}: {float(row['value']):.1f} years."
-                if row else "The World Bank has no life-expectancy figure for the latest year."
-            )
+            if row:
+                lines.append(
+                    f"{country['name']}'s life expectancy at birth in {row['date']} is {float(row['value']):.1f} years."
+                )
+            else:
+                lines.append(
+                    f"Life expectancy at birth is a World Bank series. "
+                    f"{country['name']} has no number in the years that series returned, so there is no figure to give."
+                )
         if re.search(r"\blandlocked\b", lowered) and m49:
             lines.append(
                 f"{country['name']} is a Landlocked Developing Country."
@@ -5886,12 +6239,20 @@ def official_place_reply(question, focus=None, conversation=None):
             lines.append(f"{country['name']} is in {region.strip()}.")
         if not lines:
             return None
-        lines.append("Sources: [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) and [World Bank](https://data.worldbank.org/).")
+        only_life = re.search(r"\blife expectancy\b", lowered) and not re.search(
+            r"\b(where|population|gdp|economy|landlocked|income|development)\b", lowered
+        )
+        if only_life:
+            lines.append("Source: [World Bank — life expectancy at birth](https://data.worldbank.org/indicator/SP.DYN.LE00.IN).")
+        else:
+            lines.append("Sources: [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) and [World Bank](https://data.worldbank.org/).")
         kind = "place"
         if re.search(r"\beconomy\b|\bgdp\b", lowered):
             kind = "economy"
         elif re.search(r"\bpopulation\b", lowered):
             kind = "population"
+        elif re.search(r"\blife expectancy\b", lowered):
+            kind = "life-expectancy"
         return {
             "text": "\n".join(lines),
             "map": {
@@ -6045,13 +6406,22 @@ def _wiki_cities(country):
         re.S | re.I,
     )
     body = section.group(1) if section else text
-    names = re.findall(r"font-weight:\s*bold;?\"\s*\|\s*\[\[(?:[^|\]]+\|)?([^\]]+)\]\]", body, re.I)
-    if not names:
-        names = re.findall(r"^\|\s*\[\[(?:[^|\]]+\|)?([^\]]+)\]\]", body, re.M)
-    if not names:
-        names = re.findall(r"^\*\s*(?:'{2,3})?\[\[(?:[^|\]]+\|)?([^\]]+)\]\]", body, re.M)
-    names = [re.sub(r"\s+", " ", name).strip() for name in names]
-    names = [name for name in names if name and not name.lower().startswith("list of")]
+    patterns = [
+        r"font-weight:\s*bold;?\"\s*\|\s*\[\[(?:[^|\]]+\|)?([^\]]+)\]\]",
+        r"^\|\s*\[\[(?:[^|\]]+\|)?([^\]]+)\]\]",
+        r"^\*\s*(?:'{2,3})?\[\[(?:[^|\]]+\|)?([^\]]+)\]\]",
+        r"!\s*scope\s*=\s*\"row\"\s*\|\s*\[\[(?:[^|\]]+\|)?([^\]]+)\]\]",
+    ]
+    names = []
+    for pattern in patterns:
+        found = [
+            re.sub(r"\s+", " ", name).strip()
+            for name in re.findall(pattern, body, re.I | re.M)
+        ]
+        found = [name for name in found if name and not name.lower().startswith("list of")]
+        if found:
+            names = found
+            break
     seen = []
     for name in names:
         if name not in seen:

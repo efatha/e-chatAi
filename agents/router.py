@@ -29,6 +29,7 @@ from agents.knowledge_agent import (
     times_reply,
     count_reply,
     official_place_reply,
+    compare_reply,
     personal_context,
     why_reply,
     translate_reply,
@@ -662,6 +663,17 @@ def answer_question(
                 "source": "knowledge",
                 "provider": "duckduckgo",
             }
+        compared = compare_reply(text)
+        if compared:
+            result = {
+                "response": _with_name(compared["text"], username),
+                "source": "knowledge",
+                "provider": compared.get("provider") or "comparison",
+                "focus": compared.get("focus") or focus,
+            }
+            if compared.get("card"):
+                result["compare"] = compared["card"]
+            return result
         placed = official_place_reply(text, focus, conversation)
         if placed:
             answer = placed["text"] if isinstance(placed, dict) else placed

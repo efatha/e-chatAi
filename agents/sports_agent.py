@@ -225,7 +225,7 @@ def sports_reply(message, focus=None, conversation=None):
         return _player_club(text)
     if re.search(r"\b(career|clubs has|which clubs|joined|trophies|debut)\b", text, re.IGNORECASE):
         return _career(text)
-    if re.search(r"\bcompare\b|\bbetter between\b|\bwho is better\b", text, re.IGNORECASE):
+    if _looks_sports(text) and re.search(r"\bcompare\b|\bbetter between\b|\bwho is better\b", text, re.IGNORECASE):
         return _compare(text)
     history = _history(text)
     if history:

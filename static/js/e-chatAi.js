@@ -858,6 +858,85 @@ const renderPlaceMap = (map) => {
   return board;
 };
 
+const countryFlag = (code) => {
+  const letters = String(code || "").toLowerCase();
+  if (!/^[a-z]{2}$/.test(letters)) return "";
+  return `<img class="cmp-flag" src="https://flagcdn.com/w40/${letters}.png" alt="" width="22" height="16">`;
+};
+
+const compareCell = (text, mark, value, other) => {
+  const pill = `<span class="cmp-pill ${mark}">${escapeHtml(text || "No figure")}</span>`;
+  const amount = (item) => (item === null || item === undefined || item === "" ? NaN : Number(item));
+  const numbers = [amount(value), amount(other)].filter((item) => Number.isFinite(item));
+  const peak = Math.max(...numbers.map((item) => Math.abs(item)), 0);
+  if (!Number.isFinite(amount(value)) || peak <= 0) return pill;
+  const width = Math.max(8, Math.round((Math.abs(Number(value)) / peak) * 100));
+  return `${pill}<span class="cmp-track"><span class="cmp-bar ${mark}" style="width:${width}%"></span></span>`;
+};
+
+const COMPARE_ICONS = {
+  "GDP": ["M4 19V5M4 19h16M8 16v-5M12 16V8M16 16v-3", "Total economic output"],
+  "GDP per person": ["M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-7 7a7 7 0 0 1 14 0", "Average output per person"],
+  "Real GDP growth": ["M4 16l5-5 3 3 8-8M14 6h6v6", "Economic growth rate"],
+  "Inflation": ["M12 3v18M8 7h6a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h7", "Price increase rate"],
+  "Services share of GDP": ["M12 3l2 4 4 .5-3 3 .8 4.5L12 13l-3.8 2 0.8-4.5-3-3L10 7z", "Share of services in the economy"],
+  "Agriculture share of GDP": ["M12 21V10M12 10C9 10 6 8 5 4c4 0 7 2 7 6zm0 0c3 0 6-2 7-6-4 0-7 2-7 6z", "Share of agriculture"],
+  "Foreign investment": ["M4 20V10M10 20V4M16 20v-8M22 20H2", "Investment from abroad"],
+  "Government debt": ["M6 3h9l3 3v15H6zM15 3v3h3M8 12h8M8 16h5", "Debt relative to GDP"],
+  "Life expectancy": ["M12 20s-7-4.4-7-9a4 4 0 0 1 7-2 4 4 0 0 1 7 2c0 4.6-7 9-7 9z", "Years at birth"],
+  "Electricity access": ["M13 2L4 14h7l-1 8 9-12h-7z", "People with electricity"],
+  "Internet users": ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9s1.3-6.4 3.8-9z", "People online"],
+  "Poverty at $2.15 a day": ["M4 10l8-6 8 6v9H4zM10 19v-5h4v5", "People below the poverty line"],
+  "Unemployment": ["M8 7V6a4 4 0 0 1 8 0v1M4 9h16v10H4z", "People without work"],
+  "Homicides per 100,000": ["M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z", "Homicides per 100,000 people"]
+};
+
+const compareIcon = (label) => {
+  const [path, hint] = COMPARE_ICONS[label] || ["M4 19V5M4 19h16M8 16v-5M12 16V8M16 16v-3", ""];
+  return `<span class="cmp-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${path}"/></svg></span><span class="cmp-name"><strong>${escapeHtml(label)}</strong>${hint ? `<small>${escapeHtml(hint)}</small>` : ""}</span>`;
+};
+
+const renderCompare = (card) => {
+  const board = document.createElement("div");
+  board.className = "compare-board";
+  const leftMark = (ahead) => ahead === "left" ? "is-ahead" : ahead === "right" ? "is-behind" : "is-empty";
+  const rightMark = (ahead) => ahead === "right" ? "is-ahead" : ahead === "left" ? "is-behind" : "is-empty";
+  const leftFlag = countryFlag(card.leftCode);
+  const rightFlag = countryFlag(card.rightCode);
+  const years = [...new Set((card.rows || []).map((row) => {
+    const match = String(row.left || row.right || "").match(/\((20\d{2})\)/);
+    return match ? match[1] : "";
+  }).filter(Boolean))];
+  const yearNote = years.length === 1 ? years[0] : "latest published year";
+  const body = (card.rows || []).map((row) => `
+    <tr>
+      <th scope="row">${compareIcon(row.label || "")}</th>
+      <td>${compareCell(row.left, leftMark(row.ahead), row.leftValue, row.rightValue)}</td>
+      <td>${compareCell(row.right, rightMark(row.ahead), row.rightValue, row.leftValue)}</td>
+    </tr>`).join("");
+  board.innerHTML = `
+    <div class="cmp-head">
+      <span class="cmp-country">${leftFlag}${escapeHtml(card.left || "")}</span>
+      <div class="cmp-title">
+        <span><strong>Economic key indicators</strong><small>${escapeHtml(yearNote)}</small></span>
+      </div>
+      <span class="cmp-country">${rightFlag}${escapeHtml(card.right || "")}</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Measure</th>
+          <th scope="col">${escapeHtml(card.left || "")}</th>
+          <th scope="col">${escapeHtml(card.right || "")}</th>
+        </tr>
+      </thead>
+      <tbody>${body}</tbody>
+    </table>
+    ${card.insight ? `<p class="cmp-insight"><strong>Key point.</strong> ${escapeHtml(card.insight)}</p>` : ""}
+  `;
+  return board;
+};
+
 const renderStoredMessage = (item) => {
   if (!item || !["user", "assistant"].includes(item.role)) return;
   const classes = item.role === "user" ? "user-message" : "bot-message";
@@ -890,6 +969,11 @@ const renderStoredMessage = (item) => {
     else host.appendChild(figure);
   });
   appendSearchNote(element.querySelector(".message-text"), peeled.note);
+  if (item.compare) {
+    const host = element.querySelector(".message-text");
+    host.classList.add("compare-bubble");
+    host.appendChild(renderCompare(item.compare));
+  }
   if (item.map) {
     const host = element.querySelector(".message-text");
     host.classList.add("map-bubble");
@@ -953,7 +1037,7 @@ const ensureConversation = (firstMessage) => {
   return thread;
 };
 
-const addThreadMessage = (conversationId, role, content, dictionary, weather, commons, translation, sports, portrait, videos, bible, map) => {
+const addThreadMessage = (conversationId, role, content, dictionary, weather, commons, translation, sports, portrait, videos, bible, map, compare) => {
   const threads = readThreads();
   const index = threads.findIndex((thread) => thread.id === conversationId);
   if (index < 0) return;
@@ -968,6 +1052,7 @@ const addThreadMessage = (conversationId, role, content, dictionary, weather, co
   if (videos) message.videos = videos;
   if (bible) message.bible = bible;
   if (map) message.map = map;
+  if (compare) message.compare = compare;
   threads[index].messages.push(message);
   threads[index].updatedAt = new Date().toISOString();
   const [updated] = threads.splice(index, 1);
@@ -1261,12 +1346,16 @@ const generateEchatResponse = async (incomingMsgDiv, conversationId, sentMessage
           saveThreads(saved);
         }
       }
+      if (data.compare) {
+        msgElement.classList.add("compare-bubble");
+        msgElement.appendChild(renderCompare(data.compare));
+      }
       finishMessage(incomingMsgDiv);
       if (data.map) {
         msgElement.classList.add("map-bubble");
         msgElement.appendChild(renderPlaceMap(data.map));
       }
-      addThreadMessage(conversationId, "assistant", data.response, data.dictionary, data.weather, data.commons, data.translation, data.sports, data.portrait, data.videos, data.bible, data.map);
+      addThreadMessage(conversationId, "assistant", data.response, data.dictionary, data.weather, data.commons, data.translation, data.sports, data.portrait, data.videos, data.bible, data.map, data.compare);
       return;
     }
     throw new Error(data.error || "Backend returned no answer.");
