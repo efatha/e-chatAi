@@ -5726,6 +5726,38 @@ def official_place_reply(question, focus=None, conversation=None):
     year_follow = re.search(r"\bwhat about\s+((?:19|20)\d{2})\b", lowered)
     if year_follow and (focus or {}).get("kind") in {"economy", "largest-economy", "population", "largest-population"}:
         return _year_followup(year_follow.group(1), focus)
+    listed = re.search(
+        r"\bwhat are the\s+(?:cites|cities|towns)\s+(?:in|of)\s+(.+?)\s*[?.!]*$",
+        asked,
+        re.I,
+    )
+    if listed:
+        country = listed.group(1).strip()
+        if country.lower() in {"uganda", "the uganda"}:
+            local = _uganda_count("cities")
+            if local:
+                return {"text": local, "focus": {"place": "Uganda", "kind": "place"}}
+        named = _wiki_city_list(country)
+        if named:
+            return {"text": named, "focus": {"place": country, "kind": "place"}}
+    inside = re.search(r"\bis\s+(.+?)\s+in\s+(.+?)\s*[?.!]*$", asked, re.I)
+    if inside and not re.search(r"\bhow many\b", lowered):
+        place_name = inside.group(1).strip(" ?.")
+        area = inside.group(2).strip(" ?.")
+        hits = _nominatim(f"{place_name}, {area}")
+        if hits:
+            display = hits[0].get("display_name") or place_name
+            area_hit = re.search(rf"\b{re.escape(area)}\b", display, re.I)
+            answer = (
+                f"Yes. {place_name} is in {area}: {display}."
+                if area_hit else
+                f"{place_name} is listed as {display}."
+            )
+            return {
+                "text": answer + "\n\nSource: [OpenStreetMap](https://www.openstreetmap.org/).",
+                "map": {"query": display, "label": place_name},
+                "focus": {"place": place_name, "kind": "place"},
+            }
     if re.search(r"\b(most populated|largest population|highest population)\b", lowered):
         top = _wb_top("SP.POP.TOTL")
         if not top:
@@ -5887,7 +5919,193 @@ def official_place_reply(question, focus=None, conversation=None):
             "text": "\n".join(lines),
             "map": {"query": f"{name} Uganda", "label": name},
         }
+    if re.search(r"\bwhere\b|\blocated\b", lowered) and name:
+        hits = _nominatim(f"{name}, Uganda") or _nominatim(name)
+        words = [word for word in re.findall(r"[a-z0-9]+", name.lower()) if len(word) > 3]
+        ranked = []
+        for hit in hits:
+            display = hit.get("display_name") or ""
+            score = sum(1 for word in words if word in display.lower())
+            ranked.append((score, display))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        if ranked and ranked[0][0]:
+            display = ranked[0][1]
+            missing = [word for word in words if word not in display.lower()]
+            if missing:
+                sentence = f"The closest place on the map for {name} is {display}."
+            else:
+                sentence = f"{name} is at {display}."
+            return {
+                "text": sentence + "\n\nSource: [OpenStreetMap](https://www.openstreetmap.org/).",
+                "map": {"query": display, "label": name},
+                "focus": {"place": name, "kind": "place"},
+            }
     return None
+
+
+_CITY_INDEXES = {}
+_CITY_PHRASES = {
+    "congo, dem. rep.": ["Democratic Republic of the Congo", "DR Congo"],
+    "congo, rep.": ["Republic of the Congo"],
+    "korea, rep.": ["South Korea"],
+    "korea, dem. people's rep.": ["North Korea"],
+    "egypt, arab rep.": ["Egypt"],
+    "iran, islamic rep.": ["Iran"],
+    "venezuela, rb": ["Venezuela"],
+    "gambia, the": ["The Gambia", "Gambia"],
+    "bahamas, the": ["The Bahamas", "Bahamas"],
+    "yemen, rep.": ["Yemen"],
+    "slovak republic": ["Slovakia"],
+    "czech republic": ["Czech Republic", "Czechia"],
+    "russian federation": ["Russia"],
+    "syrian arab republic": ["Syria"],
+    "lao pdr": ["Laos"],
+    "kyrgyz republic": ["Kyrgyzstan"],
+}
+
+
+def _city_indexes():
+    if _CITY_INDEXES:
+        return _CITY_INDEXES.get("links") or []
+    links = []
+    for page in ("Lists_of_cities_and_towns", "Lists_of_cities_by_country"):
+        try:
+            response = requests.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={"action": "parse", "page": page, "prop": "wikitext", "format": "json"},
+                headers={"User-Agent": WIKI_USER_AGENT},
+                timeout=20,
+            )
+            response.raise_for_status()
+            text = ((response.json().get("parse") or {}).get("wikitext") or {}).get("*") or ""
+        except (requests.RequestException, ValueError):
+            continue
+        for target, label in re.findall(r"\[\[([^\]|#]+)(?:\|([^\]]+))?\]\]", text):
+            title = target.strip()
+            if title.lower().startswith("list of cities"):
+                links.append((title, (label or title).strip()))
+    _CITY_INDEXES["links"] = links
+    return links
+
+
+def _country_phrases(country):
+    record = _country_record(country)
+    official = (record or {}).get("name") or ""
+    phrases = []
+    for phrase in _CITY_PHRASES.get(official.lower(), []):
+        phrases.append(phrase)
+    if official and official not in phrases:
+        phrases.append(official)
+    plain = (country or "").strip()
+    if plain and plain.lower() not in {item.lower() for item in phrases}:
+        phrases.append(plain)
+    phrases.sort(key=len, reverse=True)
+    return phrases
+
+
+def _wiki_page(title):
+    try:
+        response = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "parse", "page": title, "redirects": 1, "prop": "wikitext", "format": "json"},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=20,
+        )
+        response.raise_for_status()
+        parsed = response.json().get("parse") or {}
+    except (requests.RequestException, ValueError):
+        return "", ""
+    text = (parsed.get("wikitext") or {}).get("*") or ""
+    return parsed.get("title") or title, text
+
+
+def _wiki_cities(country):
+    """(display name, page title, city names) from that country's Wikipedia city list."""
+    chosen = None
+    phrase = ""
+    for candidate in _country_phrases(country):
+        hits = [
+            item for item in _city_indexes()
+            if candidate.lower() in item[0].lower() or candidate.lower() in item[1].lower()
+        ]
+        if not hits:
+            continue
+        hits.sort(key=lambda item: ("towns" in item[0].lower(), len(item[0])))
+        chosen = hits[0][0]
+        phrase = candidate
+        break
+    if not chosen:
+        return None
+    title, text = _wiki_page(chosen)
+    if not text:
+        return None
+    section = re.search(
+        r"==\s*(?:List of cities|Cities)\s*==\s*(.*?)(?:\n==[^=]|\Z)",
+        text,
+        re.S | re.I,
+    )
+    body = section.group(1) if section else text
+    names = re.findall(r"font-weight:\s*bold;?\"\s*\|\s*\[\[(?:[^|\]]+\|)?([^\]]+)\]\]", body, re.I)
+    if not names:
+        names = re.findall(r"^\|\s*\[\[(?:[^|\]]+\|)?([^\]]+)\]\]", body, re.M)
+    if not names:
+        names = re.findall(r"^\*\s*(?:'{2,3})?\[\[(?:[^|\]]+\|)?([^\]]+)\]\]", body, re.M)
+    names = [re.sub(r"\s+", " ", name).strip() for name in names]
+    names = [name for name in names if name and not name.lower().startswith("list of")]
+    seen = []
+    for name in names:
+        if name not in seen:
+            seen.append(name)
+    if not seen:
+        return None
+    return phrase or country, title, seen
+
+
+def _city_source(title):
+    page = title.replace(" ", "_")
+    return (
+        "\n\nSource: [Lists of cities and towns](https://en.wikipedia.org/wiki/Lists_of_cities_and_towns), "
+        f"[{title}](https://en.wikipedia.org/wiki/{requests.utils.quote(page)})."
+    )
+
+
+def _wiki_city_count(country):
+    """The city list Wikipedia ties to this country, counted from that page."""
+    found = _wiki_cities(country)
+    if not found:
+        return None
+    shown, title, seen = found
+    return (
+        f"{shown} has {len(seen)} cities on the Wikipedia list for that country"
+        + (f": {', '.join(seen)}." if len(seen) <= 15 else ".")
+        + _city_source(title)
+    )
+
+
+def _wiki_city_list(country):
+    found = _wiki_cities(country)
+    if not found:
+        return None
+    shown, title, seen = found
+    if len(seen) <= 40:
+        body = ", ".join(seen)
+    else:
+        body = ", ".join(seen[:40]) + f", and {len(seen) - 40} more"
+    return f"{shown} has {len(seen)} cities on the Wikipedia list: {body}." + _city_source(title)
+
+
+def _nominatim(query):
+    try:
+        response = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": query, "format": "json", "addressdetails": 1, "limit": 5},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=12,
+        )
+        response.raise_for_status()
+        return response.json() or []
+    except (requests.RequestException, ValueError):
+        return []
 
 
 def _place_count(question):
@@ -5917,6 +6135,10 @@ def _place_count(question):
         local = _uganda_count(label)
         if local:
             return local
+    if label == "cities":
+        listed = _wiki_city_count(country)
+        if listed:
+            return listed
     shown = country.title() if country.islower() else country
     titles = [
         f"List of {label} and towns in {shown}" if label == "cities" else f"List of {label} in {shown}",
