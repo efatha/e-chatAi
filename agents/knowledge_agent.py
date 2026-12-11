@@ -5597,6 +5597,40 @@ def _m49_row(name):
     return _M49.get(key)
 
 
+def _wb_latest(rows, iso2):
+    for row in rows or []:
+        country = ((row.get("country") or {}).get("id") or "").upper()
+        if country != iso2.upper():
+            continue
+        if row.get("value") not in (None, ""):
+            return row
+    return None
+
+
+_WB_PAIR = {}
+
+
+def _wb_pair(left_iso, right_iso, code):
+    """One World Bank call for both countries. A blank newest year is skipped."""
+    key = (left_iso.upper(), right_iso.upper(), code)
+    if key in _WB_PAIR:
+        return _WB_PAIR[key]
+    try:
+        response = requests.get(
+            f"https://api.worldbank.org/v2/country/{left_iso};{right_iso}/indicator/{code}",
+            params={"format": "json", "mrv": 8, "per_page": 20},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=12,
+        )
+        response.raise_for_status()
+        rows = response.json()[1] or []
+    except (requests.RequestException, ValueError, IndexError, KeyError, TypeError):
+        rows = []
+    pair = (_wb_latest(rows, left_iso), _wb_latest(rows, right_iso))
+    _WB_PAIR[key] = pair
+    return pair
+
+
 def _wb_indicator(iso2, code):
     """Latest World Bank row that actually has a number. A blank newest year is skipped."""
     try:
@@ -5796,8 +5830,8 @@ def _country_story(left, right, rows, best):
             daily.append(f"{winner['name']} is stronger on {label} ({_named(row, 'left') if winner is left else _named(row, 'right')} against {_named(row, 'right') if winner is left else _named(row, 'left')})")
     if daily:
         parts.append("For day-to-day conditions, " + "; ".join(daily) + ".")
-    left_m49 = _m49_row(left.get("name") or "")
-    right_m49 = _m49_row(right.get("name") or "")
+    left_m49 = _m49_row(left.get("name") or "") if _M49 else None
+    right_m49 = _m49_row(right.get("name") or "") if _M49 else None
     if left_m49 and right_m49 and left_m49.get("landlocked") != right_m49.get("landlocked"):
         locked = left if left_m49.get("landlocked") else right
         coast = right if left_m49.get("landlocked") else left
@@ -5839,9 +5873,12 @@ def _country_comparison(left_name, right_name, best=False):
     if not left or not right:
         return None
     rows = []
-    for label, code, kind, direction in _COMPARE_SERIES:
-        left_row = _wb_indicator(left["iso2Code"], code)
-        right_row = _wb_indicator(right["iso2Code"], code)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        fetched = list(pool.map(
+            lambda item: _wb_pair(left["iso2Code"], right["iso2Code"], item[1]),
+            _COMPARE_SERIES,
+        ))
+    for (label, code, kind, direction), (left_row, right_row) in zip(_COMPARE_SERIES, fetched):
         left_value = None if not left_row else float(left_row["value"])
         right_value = None if not right_row else float(right_row["value"])
         ahead = ""
