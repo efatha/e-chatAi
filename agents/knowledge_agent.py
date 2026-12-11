@@ -5462,6 +5462,577 @@ def _libretexts_paragraph(question):
     return None
 
 
+_MOLG = {}
+_M49 = {}
+_M49_ROWS = []
+_M49_SEEN = set()
+_WB = {}
+_COUNTRY_ALIASES = {
+    "drc": "congo, dem. rep.",
+    "dr congo": "congo, dem. rep.",
+    "congo dr": "congo, dem. rep.",
+    "democratic republic of congo": "congo, dem. rep.",
+    "democratic republic of the congo": "congo, dem. rep.",
+    "usa": "united states",
+    "us": "united states",
+    "uk": "united kingdom",
+    "uae": "united arab emirates",
+}
+
+
+def _uganda_places():
+    if _MOLG:
+        return _MOLG.get("places") or []
+    try:
+        response = requests.get(
+            "https://molg.go.ug/wp-json/mde/v1/bootstrap",
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=20,
+        )
+        response.raise_for_status()
+        places = (response.json() or {}).get("places") or []
+    except (requests.RequestException, ValueError):
+        places = []
+    _MOLG["places"] = places
+    return places
+
+
+def _uganda_count(label):
+    """City and district totals from the Ministry of Local Government explorer."""
+    places = _uganda_places()
+    if not places and label != "villages":
+        return None
+    wanted = {"cities": "city", "districts": "district", "regions": "region"}.get(label)
+    if label in {"villages", "counties", "towns", "municipalities"}:
+        return (
+            f"The Ministry of Local Government explorer lists cities, districts, and regions. "
+            f"It does not publish a { {'villages': 'village', 'counties': 'county', 'towns': 'town', 'municipalities': 'municipality'}[label] } total, so I won't guess one.\n\n"
+            "Source: [Ministry of Local Government explorer](https://molg.go.ug/explorer/)."
+        )
+    if not wanted:
+        return None
+    named = [place.get("name") for place in places if place.get("type") == wanted and place.get("name")]
+    if not named:
+        return None
+    if wanted == "city":
+        body = f"Uganda has {len(named)} cities in the Ministry of Local Government explorer: " + ", ".join(named) + "."
+    else:
+        body = f"Uganda has {len(named)} {label} in the Ministry of Local Government explorer."
+    return body + "\n\nSource: [Ministry of Local Government explorer](https://molg.go.ug/explorer/)."
+
+
+def _wb_countries():
+    if _WB:
+        return _WB
+    try:
+        response = requests.get(
+            "https://api.worldbank.org/v2/country",
+            params={"format": "json", "per_page": 400},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=20,
+        )
+        response.raise_for_status()
+        rows = response.json()[1]
+    except (requests.RequestException, ValueError, IndexError, KeyError):
+        return {}
+    for item in rows:
+        if (item.get("region") or {}).get("id") == "NA":
+            continue
+        _WB[(item.get("name") or "").lower()] = item
+    return _WB
+
+
+_M49_ENGLISH = {
+    "002": "Africa", "202": "Sub-Saharan Africa", "015": "Northern Africa",
+    "014": "Eastern Africa", "017": "Middle Africa", "018": "Southern Africa", "011": "Western Africa",
+    "019": "Americas", "021": "Northern America", "005": "South America", "013": "Central America", "029": "Caribbean",
+    "142": "Asia", "143": "Central Asia", "030": "Eastern Asia", "035": "South-eastern Asia",
+    "034": "Southern Asia", "145": "Western Asia",
+    "150": "Europe", "151": "Eastern Europe", "154": "Northern Europe", "039": "Southern Europe", "155": "Western Europe",
+    "009": "Oceania", "053": "Australia and New Zealand", "054": "Melanesia", "057": "Micronesia", "061": "Polynesia",
+}
+
+
+def _m49_english(code, label):
+    if code and _M49_ENGLISH.get(str(code).zfill(3) if str(code).isdigit() else code):
+        return _M49_ENGLISH.get(str(code).zfill(3) if str(code).isdigit() else str(code))
+    if label and re.fullmatch(r"[A-Za-z][A-Za-z ,()'-]*", label):
+        return label
+    return ""
+
+
+def _m49_row(name):
+    key = (name or "").lower()
+    if _M49:
+        return _M49.get(key)
+    try:
+        response = requests.get(
+            "https://unstats.un.org/unsd/methodology/m49/overview/",
+            headers={"User-Agent": WIKI_USER_AGENT, "Accept-Language": "en"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        rows = re.findall(r"<tr>(.*?)</tr>", response.text, re.S)
+    except requests.RequestException:
+        return None
+    for row in rows:
+        cells = [re.sub(r"<[^>]+>", "", cell) for cell in re.findall(r"<td>(.*?)</td>", row, re.S)]
+        cells = [html.unescape(re.sub(r"\s+", " ", cell)).strip() for cell in cells]
+        if len(cells) < 14 or not cells[8] or cells[8].isdigit() or cells[9] in _M49_SEEN:
+            continue
+        _M49_SEEN.add(cells[9])
+        record = {
+            "region": cells[3],
+            "subregion": cells[5],
+            "intermediate": cells[7],
+            "name": cells[8],
+            "region_code": cells[2],
+            "subregion_code": cells[4],
+            "intermediate_code": cells[6],
+            "ldc": cells[12].lower() == "x",
+            "landlocked": cells[13].lower() == "x",
+        }
+        _M49[cells[8].lower()] = record
+        _M49_ROWS.append(record)
+    return _M49.get(key)
+
+
+def _wb_indicator(iso2, code):
+    try:
+        response = requests.get(
+            f"https://api.worldbank.org/v2/country/{iso2}/indicator/{code}",
+            params={"format": "json", "mrv": 1},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=16,
+        )
+        response.raise_for_status()
+        row = response.json()[1][0]
+    except (requests.RequestException, ValueError, IndexError, KeyError, TypeError):
+        return None
+    if row.get("value") in (None, ""):
+        return None
+    return row
+
+
+def _money(value):
+    number = float(value)
+    if abs(number) >= 1_000_000_000:
+        return f"${number / 1_000_000_000:.1f} billion"
+    return f"${number:,.0f}"
+
+
+def _country_record(name):
+    key = _COUNTRY_ALIASES.get((name or "").lower(), (name or "").lower())
+    return _wb_countries().get(key)
+
+
+def _wb_top(code, year=""):
+    """The country with the highest published World Bank value. Aggregates are left out."""
+    known = {item.get("id") for item in _wb_countries().values()}
+    params = {"format": "json", "per_page": 400}
+    if year:
+        params["date"] = year
+    else:
+        params["mrv"] = 1
+    try:
+        response = requests.get(
+            f"https://api.worldbank.org/v2/country/all/indicator/{code}",
+            params=params,
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=25,
+        )
+        response.raise_for_status()
+        rows = response.json()[1] or []
+    except (requests.RequestException, ValueError, IndexError, KeyError, TypeError):
+        return None
+    best = None
+    for row in rows:
+        if row.get("countryiso3code") not in known or row.get("value") in (None, ""):
+            continue
+        if best is None or float(row["value"]) > float(best["value"]):
+            best = row
+    return best
+
+
+def _maps(query):
+    return "https://www.google.com/maps/search/?api=1&query=" + requests.utils.quote(query)
+
+
+def _year_followup(year, focus):
+    kind = (focus or {}).get("kind")
+    place = (focus or {}).get("place") or ""
+    if kind == "largest-economy":
+        top = _wb_top("NY.GDP.MKTP.CD", year)
+        if not top:
+            return {"text": f"The World Bank has no country GDP list for {year}.", "focus": focus}
+        return {
+            "text": (
+                f"By GDP in {top['date']}, the largest economy is {top['country']['value']} at {_money(top['value'])}. "
+                "The World Bank still does not rank a best economy.\n\n"
+                "Source: [World Bank](https://data.worldbank.org/)."
+            ),
+            "focus": {"place": top["country"]["value"], "kind": "largest-economy"},
+        }
+    if kind == "largest-population":
+        top = _wb_top("SP.POP.TOTL", year)
+        if not top:
+            return {"text": f"The World Bank has no population list for {year}.", "focus": focus}
+        return {
+            "text": (
+                f"The most populated country in the World Bank list for {top['date']} is "
+                f"{top['country']['value']}, with a population of {int(top['value']):,}.\n\n"
+                "Source: [World Bank](https://data.worldbank.org/)."
+            ),
+            "focus": {"place": top["country"]["value"], "kind": "largest-population"},
+        }
+    country = _country_record(place)
+    if not country:
+        return None
+    code = "NY.GDP.MKTP.CD" if kind == "economy" else "SP.POP.TOTL"
+    try:
+        response = requests.get(
+            f"https://api.worldbank.org/v2/country/{country['iso2Code']}/indicator/{code}",
+            params={"format": "json", "date": year},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=16,
+        )
+        response.raise_for_status()
+        row = next(
+            (item for item in (response.json()[1] or []) if item.get("value") not in (None, "") and str(item.get("date")) == str(year)),
+            None,
+        )
+    except (requests.RequestException, ValueError, IndexError, KeyError, TypeError):
+        row = None
+    if not row:
+        latest = _wb_indicator(country["iso2Code"], code)
+        if latest and str(latest.get("date")) == str(year):
+            row = latest
+    if not row or row.get("value") in (None, ""):
+        return {"text": f"The World Bank has no {year} figure for {country['name']}.", "focus": focus}
+    if kind == "economy":
+        text = f"{country['name']}'s GDP in {row['date']} is {_money(row['value'])}."
+    else:
+        text = f"{country['name']}'s population in {row['date']} is {int(row['value']):,}."
+    return {
+        "text": text + "\n\nSource: [World Bank](https://data.worldbank.org/).",
+        "focus": {"place": country["name"], "kind": kind},
+    }
+
+
+def official_place_reply(question, focus=None, conversation=None):
+    """Location, population, income, and life expectancy from UN M49 and the World Bank."""
+    asked = re.sub(r"\s+", " ", (question or "")).strip()
+    lowered = asked.lower()
+    year_follow = re.search(r"\bwhat about\s+((?:19|20)\d{2})\b", lowered)
+    if year_follow and (focus or {}).get("kind") in {"economy", "largest-economy", "population", "largest-population"}:
+        return _year_followup(year_follow.group(1), focus)
+    if re.search(r"\b(most populated|largest population|highest population)\b", lowered):
+        top = _wb_top("SP.POP.TOTL")
+        if not top:
+            return None
+        return {
+            "text": (
+                f"The most populated country in the World Bank list for {top['date']} is "
+                f"{top['country']['value']}, with a population of {int(top['value']):,}.\n\n"
+                "Source: [World Bank](https://data.worldbank.org/)."
+            ),
+            "focus": {"place": top["country"]["value"], "kind": "largest-population"},
+        }
+    if re.search(r"\b(best|strongest|biggest|largest)\b", lowered) and re.search(r"\beconom", lowered):
+        top = _wb_top("NY.GDP.MKTP.CD")
+        if not top:
+            return None
+        return {
+            "text": (
+                f"The World Bank does not rank a best economy. By GDP in {top['date']}, "
+                f"the largest is {top['country']['value']} at {_money(top['value'])}.\n\n"
+                "Source: [World Bank](https://data.worldbank.org/)."
+            ),
+            "focus": {"place": top["country"]["value"], "kind": "largest-economy"},
+        }
+    if not re.search(r"\b(where|population|gdp|life expectancy|landlocked|income|economy|development)\b", lowered):
+        return None
+    name = ""
+    where = re.search(r"\bwhere\s+is\s+(?:the\s+)?(.+?)(?:\s+located)?\s*[?.!]*$", asked, re.I)
+    if where:
+        name = where.group(1)
+    else:
+        named = re.search(
+            r"\b(?:what(?:'s| is| are)\s+)?(?:the\s+)?(?:population|gdp|life expectancy|economy|income|development)\s+(?:of|in|for)\s+(.+?)\s*[?.!]*$",
+            asked,
+            re.I,
+        ) or re.search(
+            r"\b(?:what(?:'s| is| are)\s+)?(?:the\s+)?(.+?)(?:'s)?\s+(?:population|gdp|life expectancy|economy)\s*[?.!]*$",
+            asked,
+            re.I,
+        )
+        if named:
+            name = named.group(1)
+        else:
+            land = re.search(r"\bis\s+(.+?)\s+landlocked\b", asked, re.I)
+            if land:
+                name = land.group(1)
+    name = re.sub(r"^(?:a|an|the)\s+", "", (name or "").strip(" ?."), flags=re.I)
+    if name.lower() in {"it", "there", "that"}:
+        name = str((focus or {}).get("place") or "")
+    if not name:
+        return None
+    country = _country_record(name)
+    if country:
+        lines = []
+        region = (country.get("region") or {}).get("value") or ""
+        income = (country.get("incomeLevel") or {}).get("value") or ""
+        capital = country.get("capitalCity") or ""
+        m49 = _m49_row(country.get("name") or name)
+        if re.search(r"\bwhere\b|\blocated\b", lowered):
+            where_line = f"{country['name']} is in {region.strip()}."
+            place_name = ""
+            area = _m49_english((m49 or {}).get("intermediate_code"), (m49 or {}).get("intermediate"))
+            wider = _m49_english((m49 or {}).get("subregion_code"), (m49 or {}).get("subregion"))
+            if area:
+                place_name = f"{area}, {wider}" if wider and wider != area else area
+            if place_name:
+                where_line = f"{country['name']} is in {place_name}."
+            if capital:
+                where_line += f" Its capital is {capital}."
+            detail = []
+            if m49 and m49.get("landlocked"):
+                detail.append("landlocked")
+            if m49 and m49.get("ldc"):
+                detail.append("on the UN least-developed list")
+            if detail:
+                where_line += " It is " + " and ".join(detail) + "."
+            if income:
+                where_line += f" The World Bank income group is {income.lower()}."
+            if country.get("latitude") and country.get("longitude"):
+                where_line += f" Coordinates: {country['latitude']}, {country['longitude']}."
+            lines.append(where_line)
+        if re.search(r"\bpopulation\b", lowered):
+            row = _wb_indicator(country["iso2Code"], "SP.POP.TOTL")
+            lines.append(
+                f"{country['name']}'s population in {row['date']} is {int(row['value']):,}."
+                if row else "The World Bank has no population figure for the latest year."
+            )
+        if re.search(r"\beconomy\b", lowered):
+            gdp = _wb_indicator(country["iso2Code"], "NY.GDP.MKTP.CD")
+            each = _wb_indicator(country["iso2Code"], "NY.GDP.PCAP.CD")
+            parts = []
+            if gdp:
+                parts.append(f"GDP in {gdp['date']} is {_money(gdp['value'])}")
+            if each:
+                parts.append(f"GDP per person is ${float(each['value']):,.0f}")
+            if income:
+                parts.append(f"the income group is {income.lower()}")
+            lines.append(
+                f"{country['name']}'s economy: " + "; ".join(parts) + "."
+                if parts else "The World Bank has no economy figures for the latest year."
+            )
+        elif re.search(r"\bgdp\b", lowered):
+            row = _wb_indicator(country["iso2Code"], "NY.GDP.MKTP.CD")
+            lines.append(
+                f"{country['name']}'s GDP in {row['date']} is {_money(row['value'])}."
+                if row else "The World Bank has no GDP figure for the latest year."
+            )
+        if re.search(r"\blife expectancy\b", lowered):
+            row = _wb_indicator(country["iso2Code"], "SP.DYN.LE00.IN")
+            lines.append(
+                f"Life expectancy at birth, {row['date']}: {float(row['value']):.1f} years."
+                if row else "The World Bank has no life-expectancy figure for the latest year."
+            )
+        if re.search(r"\blandlocked\b", lowered) and m49:
+            lines.append(
+                f"{country['name']} is a Landlocked Developing Country."
+                if m49["landlocked"] else f"{country['name']} is not marked landlocked on the UN M49 list."
+            )
+        if re.search(r"\b(development|developing|developed|income)\b", lowered):
+            group = f"World Bank income group: {income}." if income else ""
+            if m49 and m49["ldc"]:
+                group = (group + " UN M49 lists it among the Least Developed Countries.").strip()
+            if group:
+                lines.append(group)
+        if not lines and re.search(r"\bwhere\b", lowered):
+            lines.append(f"{country['name']} is in {region.strip()}.")
+        if not lines:
+            return None
+        lines.append("Sources: [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/) and [World Bank](https://data.worldbank.org/).")
+        kind = "place"
+        if re.search(r"\beconomy\b|\bgdp\b", lowered):
+            kind = "economy"
+        elif re.search(r"\bpopulation\b", lowered):
+            kind = "population"
+        return {
+            "text": "\n".join(lines),
+            "map": {
+                "query": country["name"],
+                "label": country["name"],
+                "lat": country.get("latitude") or "",
+                "lng": country.get("longitude") or "",
+            } if re.search(r"\bwhere\b|\blocated\b", lowered) else None,
+            "focus": {"place": country["name"], "kind": kind},
+        }
+    matches = []
+    for place in _uganda_places():
+        aliases = [alias.lower() for alias in place.get("aliases") or []]
+        label = (place.get("name") or "").lower()
+        if label == name.lower() or name.lower() in aliases or label.startswith(name.lower() + " "):
+            matches.append(place)
+    if matches:
+        lines = []
+        for place in matches:
+            kind = place.get("type") or "place"
+            region = place.get("region") or place.get("subregion") or ""
+            lines.append(f"{place['name']} is a {kind} in Uganda" + (f", {region}." if region else "."))
+        lines.append("Source: [Ministry of Local Government explorer](https://molg.go.ug/explorer/).")
+        return {
+            "text": "\n".join(lines),
+            "map": {"query": f"{name} Uganda", "label": name},
+        }
+    return None
+
+
+def _place_count(question):
+    """How many cities, districts, or villages a named country has, from a page that states it."""
+    asked = re.sub(r"\s+", " ", (question or "")).strip()
+    found = re.search(
+        r"\bhow many\s+(cities|city|towns|town|districts|district|villages|village|counties|county|municipalities|municipality)\b"
+        r".*?\b(?:in|of|does|do|that)\s+([A-Za-z][A-Za-z .'-]{1,40})",
+        asked,
+        re.IGNORECASE,
+    )
+    if not found:
+        return None
+    kind = found.group(1).lower()
+    country = found.group(2).strip(" ?.!")
+    country = re.sub(r"\b(are|is|there|does|do|has|have|had)\b.*$", "", country, flags=re.I).strip()
+    if not country:
+        return None
+    label = {
+        "city": "cities", "cities": "cities", "town": "towns", "towns": "towns",
+        "district": "districts", "districts": "districts",
+        "village": "villages", "villages": "villages",
+        "county": "counties", "counties": "counties",
+        "municipality": "municipalities", "municipalities": "municipalities",
+    }[kind]
+    if country.lower() in {"uganda", "the uganda"}:
+        local = _uganda_count(label)
+        if local:
+            return local
+    shown = country.title() if country.islower() else country
+    titles = [
+        f"List of {label} and towns in {shown}" if label == "cities" else f"List of {label} in {shown}",
+        f"List of {label} in {shown}",
+        f"List of {label} of {shown}",
+        f"{label.title()} of {shown}",
+        f"Administrative divisions of {shown}",
+        shown,
+    ]
+    stem = label[:-1] if label.endswith("s") else label
+    if label.endswith("ies"):
+        stem = label[:-3] + "y"
+    beside = re.compile(
+        rf"\b\d{{1,4}}(?:,\d{{3}})*\s+(?:\w+\s+){{0,3}}{re.escape(stem)}",
+        re.I,
+    )
+    for title in titles:
+        try:
+            response = requests.get(
+                "https://en.wikipedia.org/api/rest_v1/page/summary/" + requests.utils.quote(title.replace(" ", "_")),
+                headers={"User-Agent": WIKI_USER_AGENT, "Accept": "application/json"},
+                timeout=12,
+            )
+            if response.status_code != 200:
+                continue
+            extract = (response.json() or {}).get("extract") or ""
+        except (requests.RequestException, ValueError):
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", extract):
+            sentence = re.sub(r"\s+", " ", sentence).strip()
+            if beside.search(sentence):
+                return f"{shown} — the page states the number of {label}:\n• {sentence}"
+    known = _country_record(country)
+    if known:
+        shown = known.get("name") or shown
+    return (
+        f"UN M49 and the World Bank do not publish how many {label} {shown} has. "
+        "The Ministry of Local Government explorer covers Uganda only, so I won't guess a number."
+    )
+
+
+def count_reply(question):
+    """A how-many question answered only by a sentence that already states the number."""
+    asked = re.sub(r"\s+", " ", (question or "")).strip()
+    if not re.search(r"\bhow many\b", asked, re.IGNORECASE):
+        return None
+    if re.search(r"\bcountries\b", asked, re.I) and re.search(r"\bafrica\b", asked, re.I):
+        _m49_row("Uganda")
+        names = sorted({row["name"] for row in _M49_ROWS if row.get("region_code") == "002" and row.get("name") not in {"Country or Area"}})
+        if names:
+            return (
+                f"UN M49 lists {len(names)} countries or areas in Africa.\n\n"
+                "Source: [UN M49](https://unstats.un.org/unsd/methodology/m49/overview/)."
+            )
+    placed = _place_count(asked)
+    if placed:
+        return placed
+    named = re.search(
+        r"\bhow many\s+([a-z0-9][a-z0-9 \-]{0,40}?)(?:\s+(?:are|is|does|do|did|have|has|in|on|of|plays?)\b|[?.!]|$)",
+        asked,
+        re.IGNORECASE,
+    )
+    noun = (named.group(1).strip() if named else "").lower()
+    word = noun.split()[-1] if noun else ""
+    if word.endswith("ies"):
+        stem = word[:-3] + "y"
+    elif word.endswith("es"):
+        stem = word[:-2]
+    elif word.endswith("s"):
+        stem = word[:-1]
+    else:
+        stem = word
+    if len(stem) < 3:
+        return None
+    place = [
+        word for word in re.findall(r"[a-z0-9]+", asked.lower())
+        if word not in {stem, noun, "how", "many", "are", "there", "does", "have"}
+        and len(word) >= 4
+    ]
+    titles = _wiki_titles(f"list of {noun}" + (f" in {place[0]}" if place else ""))
+    titles += [title for title in _wiki_titles(asked) if title not in titles]
+    chosen = []
+    beside = re.compile(
+        rf"(?:\b\d{{1,3}}(?:,\d{{3}})*\b.{{0,50}}\b{re.escape(stem)}|\b{re.escape(stem)}\w*.{{0,50}}\b\d{{1,3}}(?:,\d{{3}})*\b)",
+        re.I,
+    )
+    for extract in _wiki_extracts(titles[:4]):
+        for sentence in re.split(r"(?<=[.!?])\s+", extract or ""):
+            sentence = re.sub(r"\s+", " ", sentence).strip()
+            if len(sentence) < 30 or len(sentence) > 360:
+                continue
+            if not beside.search(sentence):
+                continue
+            if place and not any(re.search(rf"\b{re.escape(word)}", sentence, re.I) for word in place[:2]):
+                continue
+            if sentence not in chosen:
+                chosen.append(sentence)
+            if len(chosen) == 2:
+                break
+        if len(chosen) == 2:
+            break
+    if not chosen:
+        for line in _duckduckgo_snippets(asked) or []:
+            if not beside.search(line):
+                continue
+            if place and not any(re.search(rf"\b{re.escape(word)}", line, re.I) for word in place[:2]):
+                continue
+            if line not in chosen:
+                chosen.append(line)
+            if len(chosen) == 2:
+                break
+    if not chosen:
+        return None
+    return "The count is taken from the sentence that states it:\n" + "\n".join(f"• {line}" for line in chosen)
+
+
 def search_result_text(question):
     """Retrieve public snippets and retain only those matching the question."""
     query = re.sub(r"\s+", " ", (question or "")).strip()

@@ -845,6 +845,19 @@ const appendSearchNote = (host, note) => {
   host.appendChild(line);
 };
 
+const renderPlaceMap = (map) => {
+  const board = document.createElement("div");
+  board.className = "place-map";
+  const frame = document.createElement("iframe");
+  const query = encodeURIComponent(map.query || map.label || "");
+  frame.src = `https://maps.google.com/maps?q=${query}&z=6&output=embed`;
+  frame.title = map.label ? `Map of ${map.label}` : "Map";
+  frame.loading = "lazy";
+  frame.referrerPolicy = "no-referrer-when-downgrade";
+  board.appendChild(frame);
+  return board;
+};
+
 const renderStoredMessage = (item) => {
   if (!item || !["user", "assistant"].includes(item.role)) return;
   const classes = item.role === "user" ? "user-message" : "bot-message";
@@ -877,6 +890,11 @@ const renderStoredMessage = (item) => {
     else host.appendChild(figure);
   });
   appendSearchNote(element.querySelector(".message-text"), peeled.note);
+  if (item.map) {
+    const host = element.querySelector(".message-text");
+    host.classList.add("map-bubble");
+    host.appendChild(renderPlaceMap(item.map));
+  }
   if (item.bible) {
     const host = element.querySelector(".message-text");
     host.classList.add("bible-bubble");
@@ -935,7 +953,7 @@ const ensureConversation = (firstMessage) => {
   return thread;
 };
 
-const addThreadMessage = (conversationId, role, content, dictionary, weather, commons, translation, sports, portrait, videos, bible) => {
+const addThreadMessage = (conversationId, role, content, dictionary, weather, commons, translation, sports, portrait, videos, bible, map) => {
   const threads = readThreads();
   const index = threads.findIndex((thread) => thread.id === conversationId);
   if (index < 0) return;
@@ -949,6 +967,7 @@ const addThreadMessage = (conversationId, role, content, dictionary, weather, co
   if (portrait) message.portrait = portrait;
   if (videos) message.videos = videos;
   if (bible) message.bible = bible;
+  if (map) message.map = map;
   threads[index].messages.push(message);
   threads[index].updatedAt = new Date().toISOString();
   const [updated] = threads.splice(index, 1);
@@ -1243,7 +1262,11 @@ const generateEchatResponse = async (incomingMsgDiv, conversationId, sentMessage
         }
       }
       finishMessage(incomingMsgDiv);
-      addThreadMessage(conversationId, "assistant", data.response, data.dictionary, data.weather, data.commons, data.translation, data.sports, data.portrait, data.videos, data.bible);
+      if (data.map) {
+        msgElement.classList.add("map-bubble");
+        msgElement.appendChild(renderPlaceMap(data.map));
+      }
+      addThreadMessage(conversationId, "assistant", data.response, data.dictionary, data.weather, data.commons, data.translation, data.sports, data.portrait, data.videos, data.bible, data.map);
       return;
     }
     throw new Error(data.error || "Backend returned no answer.");

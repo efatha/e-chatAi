@@ -71,8 +71,16 @@ _CONCEPTS = (
      "Association football uses a round ball and eleven players a side, and outfield players may not handle the ball. Rugby uses an oval ball, allows carrying the ball, and scores mainly by tries. A league is a season-long table. A tournament is a bracket or a short event that crowns a winner."),
     (r"difference between a league and a tournament",
      "A league ranks teams across a season, usually by points. A tournament is a separate event, often with a group stage or a knockout bracket, and it ends when a champion is decided."),
-    (r"how many players are on a standard football",
+    (r"how many players are on a standard football|how many players (?:does|do|are on|in) (?:a |an )?(?:standard )?football",
      "A standard association-football team has eleven players on the pitch, including the goalkeeper. Competitions set their own substitute limits."),
+    (r"how many .{0,40}netball",
+     "A netball team has seven players on court: goal shooter, goal attack, wing attack, centre, wing defence, goal defence, and goal keeper. Substitutes are a competition rule, not an eighth player on court."),
+    (r"how many .{0,50}rugby union",
+     "A rugby union team has fifteen players on the field. Replacements are set by the competition, not by adding them to those fifteen."),
+    (r"how many .{0,50}rugby league",
+     "A rugby league team has thirteen players on the field. Interchanges are set by the competition."),
+    (r"how many .{0,40}rugby",
+     "A rugby union team has fifteen players on the field. A rugby league team has thirteen. The question does not name the code, so both counts are the laws of those games."),
     (r"purpose of the olympic games",
      "The Olympic Games are a multi-sport meeting of national teams and athletes, held every four years in summer and winter editions. The sports on the programme change by edition."),
     (r"which sports use a referee",
@@ -120,16 +128,62 @@ _CONCEPTS = (
 )
 
 
+_SIDE = (
+    ("rugby union", "A rugby union team has fifteen players on the field."),
+    ("rugby league", "A rugby league team has thirteen players on the field."),
+    ("rugby", "A rugby union team has fifteen players on the field. A rugby league team has thirteen. The question does not name the code, so both counts are the laws of those games."),
+    ("beach volleyball", "A beach-volleyball team has two players on the court."),
+    ("volleyball", "A volleyball team has six players on the court."),
+    ("netball", "A netball team has seven players on court."),
+    ("basketball", "A basketball team has five players on the court."),
+    ("ice hockey", "An ice-hockey team has six players on the ice."),
+    ("field hockey", "A field-hockey team has eleven players on the pitch."),
+    ("hockey", "Ice hockey has six players on the ice. Field hockey has eleven on the pitch. The question does not name which hockey, so both counts are the laws of those games."),
+    ("water polo", "A water-polo team has seven players in the water."),
+    ("handball", "A handball team has seven players on the court."),
+    ("american football", "An American-football team has eleven players on the field."),
+    ("football", "An association-football team has eleven players on the pitch, including the goalkeeper."),
+    ("soccer", "An association-football team has eleven players on the pitch, including the goalkeeper."),
+    ("cricket", "A cricket team has eleven players in the side."),
+    ("baseball", "A baseball team has nine players on the field."),
+    ("softball", "A softball team has nine players on the field."),
+    ("tennis", "Tennis singles is one player a side. Tennis doubles is two players a side."),
+)
+
+
+def _players_on_side(text):
+    """How many players a game puts on the field, not a fixture search."""
+    if not re.search(r"\bhow many\b", text or "", re.IGNORECASE):
+        return None
+    if not re.search(r"\bplayers?\b", text or "", re.IGNORECASE):
+        return None
+    lowered = (text or "").lower()
+    for name, answer in _SIDE:
+        if re.search(rf"\b{re.escape(name)}\b", lowered):
+            return {"text": answer + "\n\nThis is the number on the field for that game. It is not a fixture."}
+    named = re.search(
+        r"\bhow many\s+players?\s+(?:are\s+)?(?:there\s+)?(?:in|on|does|do|for)\s+(?:a|an|the)?\s*(.+?)(?:\s+(?:game|team|match|side))?\s*$",
+        lowered,
+    )
+    game = (named.group(1).strip(" ?.") if named else "") or "that game"
+    return {
+        "text": f"I don't have the number of players on the field for {game}, so I won't invent one or look it up as a fixture.",
+    }
+
+
 def sports_reply(message, focus=None, conversation=None):
     """Answer a sports question, or return None when the message is not about sport."""
     focus = dict(focus or {})
     text = _continue_headline(_bind(re.sub(r"\s+", " ", (message or "")).strip(), focus, conversation), conversation)
     if not text:
         return None
+    on_side = _players_on_side(text)
+    if on_side:
+        return on_side
     concept = _concept(text)
     if concept:
         return concept
-    if _SQUAD_ASK.search(text):
+    if _SQUAD_ASK.search(text) and not re.search(r"\bhow many\b", text, re.IGNORECASE):
         return _lineup_answer(text, focus)
     honour = _honour_answer(text)
     if honour:

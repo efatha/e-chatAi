@@ -27,6 +27,8 @@ from agents.knowledge_agent import (
     wikidata_research,
     how_to_reply,
     times_reply,
+    count_reply,
+    official_place_reply,
     personal_context,
     why_reply,
     translate_reply,
@@ -660,6 +662,19 @@ def answer_question(
                 "source": "knowledge",
                 "provider": "duckduckgo",
             }
+        placed = official_place_reply(text, focus, conversation)
+        if placed:
+            answer = placed["text"] if isinstance(placed, dict) else placed
+            saved_focus = placed.get("focus") if isinstance(placed, dict) else None
+            result = {
+                "response": _with_name(answer, username),
+                "source": "knowledge",
+                "provider": "worldbank",
+                "focus": saved_focus or ({"place": (placed.get("map") or {}).get("label") or text, "kind": "place"} if isinstance(placed, dict) else {"place": text, "kind": "place"}),
+            }
+            if isinstance(placed, dict) and placed.get("map"):
+                result["map"] = placed["map"]
+            return result
         sport = sports_reply(text, focus=focus, conversation=conversation)
         if sport:
             result = {
@@ -869,6 +884,22 @@ def answer_question(
             if listed.get("images"):
                 result["commons"] = listed["images"]
             return result
+        if re.search(r"\bhow many\b", text, re.IGNORECASE) and not _book_first(text):
+            counted_fact = count_reply(text)
+            if counted_fact:
+                return {
+                    "response": _with_name(counted_fact, username),
+                    "source": "knowledge",
+                    "provider": "wikipedia",
+                }
+            return {
+                "response": _with_name(
+                    "I couldn't find a sentence that states that count, so I won't take it from an unrelated book or guess a number.",
+                    username,
+                ),
+                "source": "knowledge",
+                "provider": "wikipedia",
+            }
         held = _book_stand_in(text)
         if held:
             return {"response": _with_name(held, username), "source": "knowledge", "provider": "local"}
