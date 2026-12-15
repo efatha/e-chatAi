@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -91,6 +92,49 @@ def chat():
 def login():
     return render_template("login.html")
 
+_VISITS = {}
+_ANSWER_CACHE = {}
+
+
+def _slow_down():
+    """A person chatting stays under this. A tight loop of /ask does not."""
+    now = time.monotonic()
+    who = request.remote_addr or "local"
+    recent = [stamp for stamp in _VISITS.get(who, []) if now - stamp < 60]
+    if len(recent) >= 30:
+        _VISITS[who] = recent
+        return True
+    recent.append(now)
+    _VISITS[who] = recent
+    return False
+
+
+def _cached_answer(message, focus):
+    key = (
+        message.lower(),
+        str((focus or {}).get("kind") or ""),
+        str((focus or {}).get("place") or ""),
+    )
+    found = _ANSWER_CACHE.get(key)
+    if not found or time.monotonic() - found[0] > 120:
+        return None
+    return dict(found[1])
+
+
+def _remember_answer(message, focus, result):
+    if not result.get("response"):
+        return
+    key = (
+        message.lower(),
+        str((focus or {}).get("kind") or ""),
+        str((focus or {}).get("place") or ""),
+    )
+    _ANSWER_CACHE[key] = (time.monotonic(), dict(result))
+    if len(_ANSWER_CACHE) > 80:
+        oldest = min(_ANSWER_CACHE, key=lambda item: _ANSWER_CACHE[item][0])
+        _ANSWER_CACHE.pop(oldest, None)
+
+
 def _chat_turn():
     data = request.get_json(silent=True) or {}
     message = str(data.get("message") or "").strip()
@@ -99,6 +143,13 @@ def _chat_turn():
     has_file = bool(file and file.get("data"))
     if not message and not has_file:
         return jsonify({"error": "message is required"}), 400
+
+    incoming_focus = data.get("focus") if isinstance(data.get("focus"), dict) else {}
+    stored_focus = session.get("focus") if isinstance(session.get("focus"), dict) else {}
+    focus = {**stored_focus, **{key: value for key, value in incoming_focus.items() if value}}
+    cached = _cached_answer(message, focus) if message and not has_file else None
+    if cached:
+        return jsonify(cached)
 
     conversation_id = _conversation_id(data.get("conversation_id"))
     if not memory.recent(conversation_id, limit=1):
@@ -137,9 +188,6 @@ def _chat_turn():
     else:
         raw_name = session.get("username") or data.get("username") or ""
         username = re.sub(r"\s+", " ", str(raw_name)).strip()[:80] or None
-        incoming_focus = data.get("focus") if isinstance(data.get("focus"), dict) else {}
-        stored_focus = session.get("focus") if isinstance(session.get("focus"), dict) else {}
-        focus = {**stored_focus, **{key: value for key, value in incoming_focus.items() if value}}
         result = answer_question(
             message=message,
             username=username,
@@ -159,6 +207,8 @@ def _chat_turn():
             session["focus"] = result["focus"]
     if result.get("response"):
         memory.add(conversation_id, "assistant", result["response"])
+        if message and not has_file:
+            _remember_answer(message, focus, result)
     return jsonify(result)
 
 
@@ -260,6 +310,12 @@ def weather_now():
 @app.route("/ask", methods=["POST"])
 @app.route("/brain", methods=["POST"])
 def ask():
+    if _slow_down():
+        name = re.sub(r"\s+", " ", str(session.get("username") or "")).strip()
+        text = "I am still finishing the messages you just sent. Send this one again in a few seconds."
+        if name:
+            text = f"{name}, {text[0].lower()}{text[1:]}"
+        return jsonify({"response": text, "source": "conversation"})
     return _chat_turn()
 
 
