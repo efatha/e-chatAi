@@ -1021,6 +1021,27 @@ def _competition_board(text):
     headline = bool(re.search(r"\b(top|best|biggest)\b", text, re.IGNORECASE))
     if found:
         slug, label, source = found
+        if re.search(r"\b(afcon|africa cup)\b", text, re.IGNORECASE) and re.search(r"\bnext\b", text, re.IGNORECASE):
+            for cup_slug, cup_label in (
+                ("caf.nations", "Africa Cup of Nations"),
+                ("caf.nations_qual", "Africa Cup of Nations qualifying"),
+            ):
+                upcoming = _soonest_matchday(cup_slug)
+                if not upcoming:
+                    continue
+                lines = _as_list([_board_line(item) for item in upcoming[:8]])
+                extra = f"\n{len(upcoming) - 8} more matches are on that day." if len(upcoming) > 8 else ""
+                heading = f"Next {cup_label} matches"
+                return {
+                    "text": heading + ":\n" + "\n".join(lines) + extra + "\n\nSource: [ESPN soccer](https://www.espn.com/soccer/), retrieved for this answer.",
+                    "card": _match_card(heading, upcoming[:8]),
+                }
+            return {
+                "text": (
+                    "No upcoming Africa Cup of Nations match is on the scoreboard I can read. "
+                    "I won't present an older result as the next match."
+                )
+            }
         return _league_board(text, slug, label, source, headline=headline)
     if not headline:
         return None
@@ -2073,16 +2094,56 @@ def _day_answer(text):
     return {"text": f"Football fixtures listed for {day.isoformat()}:\n" + "\n".join(lines) + extra + "\n\nSource: [ESPN soccer](https://www.espn.com/soccer/), retrieved for this answer."}
 
 
+def _espn_dated(name, latest):
+    """The latest finished match, or the next one, from the ESPN schedule."""
+    item = _espn_pick(name)
+    if not item:
+        return None
+    today = datetime.now(_KAMPALA).date().isoformat()
+    events = [_read_event(raw, item) for raw in _espn_schedule(item)]
+    if latest:
+        done = [
+            event for event in events
+            if event.get("finished") or (event.get("date") and event["date"] < today and event.get("score"))
+        ]
+        done.sort(key=lambda event: event.get("date") or "")
+        chosen = done[-1] if done else None
+    else:
+        upcoming = [
+            event for event in events
+            if event.get("date") and event["date"] >= today and not event.get("finished")
+        ]
+        upcoming.sort(key=lambda event: event.get("date") or "")
+        chosen = upcoming[0] if upcoming else None
+    if not chosen:
+        return None
+    chosen["home"] = chosen.get("home_score")
+    chosen["away"] = chosen.get("away_score")
+    chosen["league"] = {
+        "eng.1": "Premier League",
+        "caf.nations": "Africa Cup of Nations",
+        "caf.nations_qual": "Africa Cup of Nations qualifying",
+        "fifa.world": "FIFA",
+    }.get(chosen.get("league") or "", chosen.get("league") or "")
+    team = {"name": item.get("displayName") or name, "league": chosen.get("league") or ""}
+    return chosen, team
+
+
 def _fixture_answer(text):
     name = _subject(text)
     if not name:
         return {"text": "Name the team, and I will look up the fixture. I will not guess a score."}
+    latest = bool(re.search(r"\b(last|latest|who won|result|final score|yesterday|completed)\b", text, re.IGNORECASE)) and not re.search(
+        r"\bnext\b", text, re.IGNORECASE
+    )
+    dated = _espn_dated(name, latest)
+    if dated:
+        event, team = dated
+        line = _event_line(event, result=latest)
+        return {"text": f"{line}\n\n{_fixture_source(event)}", "focus": {"team": team["name"]}}
     team = _team(name)
     if not team:
         return {"text": f"I couldn't find {name} in the sports database, so I won't invent a fixture. " + _directory(text)}
-    latest = bool(re.search(r"\b(last|latest|who won|result|final score|yesterday)\b", text, re.IGNORECASE)) and not re.search(
-        r"\bnext\b", text, re.IGNORECASE
-    )
     event = _last_event(team["id"]) if latest else _next_event(team["id"])
     if not event:
         return {"text": f"The sports database has no {'result' if latest else 'upcoming fixture'} for {team['name']}. I won't invent one. " + _directory(team.get("league") or text)}
@@ -3409,7 +3470,42 @@ def _espn_pick(name):
             return item
     if _plain(query) == "congo":
         return None
-    return items[0] if items else None
+    if items:
+        return items[0]
+    return _espn_pick_from_lists(query)
+
+
+_NATIONAL_LISTS = ("fifa.world", "caf.nations", "caf.nations_qual", "uefa.nations")
+_TEAM_LISTS = {}
+
+
+def _espn_pick_from_lists(name):
+    """National sides often miss the search API. Match the name on the competition lists."""
+    wanted = _plain(name)
+    if not wanted:
+        return None
+    for slug in _NATIONAL_LISTS:
+        teams = _TEAM_LISTS.get(slug)
+        if teams is None:
+            try:
+                page = requests.get(
+                    f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/teams",
+                    params={"limit": 300},
+                    headers=_HEADERS,
+                    timeout=12,
+                )
+                page.raise_for_status()
+                body = page.json()
+                teams = ((body.get("sports") or [{}])[0].get("leagues") or [{}])[0].get("teams") or []
+            except (requests.RequestException, ValueError, IndexError):
+                teams = []
+            _TEAM_LISTS[slug] = teams
+        for row in teams:
+            team = row.get("team") or row
+            shown = team.get("displayName") or ""
+            if _plain(shown) == wanted or wanted in _plain(shown):
+                return {"id": team.get("id"), "league": slug, "displayName": shown}
+    return None
 
 
 def _espn_items(name):
@@ -3434,6 +3530,29 @@ def _world_cup_item(item):
     if not item:
         return None
     return {"id": item.get("id"), "league": "fifa.world", "displayName": item.get("displayName") or ""}
+
+
+_AFCON_DAY = {}
+
+
+def _soonest_matchday(slug):
+    """The next AFCON date, including matchdays months past the scoreboard window."""
+    today = datetime.now(_KAMPALA).date().isoformat()
+    soonest = _AFCON_DAY.get("date")
+    if not soonest:
+        for name in ("Uganda", "Senegal", "Egypt", "Nigeria"):
+            team = _team(name)
+            event = _next_event(team["id"]) if team else None
+            league = _plain((event or {}).get("league") or "")
+            when = (event or {}).get("date") or ""
+            if when >= today and ("africa" in league or "afcon" in league):
+                soonest = when
+                break
+        if soonest:
+            _AFCON_DAY["date"] = soonest
+    if not soonest:
+        return []
+    return _espn_scoreboard(slug, datetime.fromisoformat(soonest).date())
 
 
 def _espn_schedule(item):
@@ -3688,7 +3807,7 @@ def _espn_next(name, league_slug=""):
     except (requests.RequestException, ValueError):
         return None
     if not raw:
-        return None
+        return _espn_dated(query, latest=False)
     competition = (raw.get("competitions") or [{}])[0]
     names = [((side.get("team") or {}).get("displayName") or "") for side in competition.get("competitors") or []]
     home = next((side for side in competition.get("competitors") or [] if side.get("homeAway") == "home"), {})

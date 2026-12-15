@@ -1025,7 +1025,8 @@ def _local_knowledge(text, independent, username):
     }
     if "efatha" in lowered or "efatha" in best.lower():
         result["focus"] = {"person": "Efatha Rutakaza", "topic": "Efatha Rutakaza", "kind": "creator"}
-        result["portrait"] = "/static/images/efatha.jpg"
+        exploring = "scientist of exploration" in best.lower()
+        result["portrait"] = "/static/images/efatha-explore.jpg" if exploring else "/static/images/efatha.jpg"
         result["projects"] = [{
             "name": "e-Chat",
             "url": "https://e-chatai.onrender.com/",
