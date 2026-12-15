@@ -2724,16 +2724,22 @@ def article_image(term):
     if not photos and shown.lower() != name.lower():
         photos = _fresh_commons_images(shown, limit=8, width=1280)
     ranked = []
+    usable = []
     for photo in photos:
-        title = photo.get("title") or ""
-        if ".svg" in title.lower() or not re.search(rf"\b{word}\b", title, re.I):
+        title = (photo.get("title") or "").replace("_", " ")
+        if ".svg" in title.lower():
             continue
-        if re.search(rf"\b{word}\s+[A-Z][a-z]+", title):
+        usable.append(photo)
+        if not re.search(rf"\b{word}\b", title, re.I):
+            continue
+        if " " not in name and re.search(rf"\b{word}\s+[A-Z][a-z]+", title):
             continue
         starts = 0 if re.match(rf"(?i)^{word}\b", title) else 1
         ranked.append((starts, len(title), photo))
+    if not ranked and usable:
+        ranked = [(1, len((usable[0].get("title") or "")), usable[0])]
     if ranked:
-        photo = sorted(ranked)[0][2]
+        photo = sorted(ranked, key=lambda item: (item[0], item[1]))[0][2]
         photo["thumbnail"] = _sharp_url(photo.get("thumbnail") or "")
         photo["title"] = shown
         return photo

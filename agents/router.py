@@ -817,32 +817,30 @@ def answer_question(
     if text and not has_file:
         pictured = picture_request(text)
         if pictured:
-            if len(pictured.split()) == 1:
-                lead = article_image(pictured)
-                if lead:
-                    reply = _with_name(
-                        f"Here is a picture of {lead['title']} from Wikipedia.",
-                        username,
-                    )
-                    return {
-                        "response": reply,
-                        "source": "knowledge",
-                        "provider": "wikipedia",
-                        "commons": lead,
-                        "focus": {"topic": lead["title"], "kind": "picture"},
-                    }
-            photos = google_images(pictured, 3) if len(pictured.split()) >= 2 else commons_images(pictured, 3)
-            if photos:
-                source_name = "an illustrative image" if len(pictured.split()) >= 2 else "Wikimedia Commons"
+            lead = article_image(pictured)
+            if lead:
                 reply = _with_name(
-                    f"Here is a picture of {pictured} from {source_name}.",
+                    f"Here is a picture of {lead['title']} from Wikimedia Commons.",
                     username,
                 )
                 return {
                     "response": reply,
                     "source": "knowledge",
                     "provider": "commons",
-                    "commons": photos if len(photos) > 1 else photos[0],
+                    "commons": lead,
+                    "focus": {"topic": lead["title"], "kind": "picture"},
+                }
+            photos = commons_images(pictured, 1)
+            if photos:
+                reply = _with_name(
+                    f"Here is a picture of {pictured} from Wikimedia Commons.",
+                    username,
+                )
+                return {
+                    "response": reply,
+                    "source": "knowledge",
+                    "provider": "commons",
+                    "commons": photos[0],
                     "focus": {"topic": pictured, "kind": "picture"},
                 }
             return {
