@@ -165,7 +165,7 @@ def commons_images(term, limit=3):
     return [remembered] if remembered else []
 
 
-def _fresh_commons_images(subject, limit=3):
+def _fresh_commons_images(subject, limit=3, width=1280):
     try:
         response = requests.get(
             "https://commons.wikimedia.org/w/api.php",
@@ -175,10 +175,10 @@ def _fresh_commons_images(subject, limit=3):
                 "generator": "search",
                 "gsrsearch": subject,
                 "gsrnamespace": 6,
-                "gsrlimit": 8,
+                "gsrlimit": max(limit, 8),
                 "prop": "imageinfo",
                 "iiprop": "url|extmetadata|mime",
-                "iiurlwidth": 640,
+                "iiurlwidth": width,
             },
             headers={"User-Agent": WIKI_USER_AGENT},
             timeout=16,
@@ -1448,7 +1448,7 @@ def _qualifier_date(claim, prop):
         return None
 
 
-def _commons_file(filename):
+def _commons_file(filename, width=1280):
     if not filename:
         return None
     title = "File:" + filename
@@ -1461,7 +1461,7 @@ def _commons_file(filename):
                 "titles": title,
                 "prop": "imageinfo",
                 "iiprop": "url|mime",
-                "iiurlwidth": 640,
+                "iiurlwidth": width,
             },
             headers={"User-Agent": WIKI_USER_AGENT},
             timeout=16,
@@ -1475,7 +1475,7 @@ def _commons_file(filename):
         thumb = info.get("thumburl") or (
             "https://commons.wikimedia.org/wiki/Special:FilePath/"
             + requests.utils.quote(filename)
-            + "?width=640"
+            + f"?width={width}"
         )
         slug = title.replace(" ", "_")
         return {
@@ -2693,29 +2693,71 @@ def _wikipedia_plain_summary(title):
     return f"- {_trim(extract, 700)}"
 
 
+def _sharp_url(url):
+    """Ask Wikimedia for a wide copy so the chat photo stays sharp."""
+    widened = re.sub(r"/\d+px-", "/1280px-", url or "", count=1)
+    return widened or url
+
+
 def article_image(term):
-    """The lead picture on the English Wikipedia page, after a one-letter spelling fix."""
+    """A sharp Commons photo of the topic, after a one-letter spelling fix."""
     subject = (term or "").strip()
     if not subject:
         return None
-    payload = _summary_payload(subject)
-    if not payload or payload.get("type") == "disambiguation" or not (payload.get("thumbnail") or {}).get("source"):
-        fixed = _suggested_word(subject) if " " not in subject else None
-        if fixed and fixed.lower() != subject.lower():
-            payload = _summary_payload(fixed)
-    if not payload or payload.get("type") == "disambiguation":
+    name = subject
+    if " " not in subject:
+        payload = _summary_payload(subject)
+        if not payload or payload.get("type") == "disambiguation":
+            fixed = _suggested_word(subject)
+            if fixed and fixed.lower() != subject.lower():
+                name = fixed
+                payload = _summary_payload(fixed)
+        else:
+            fixed = _suggested_word(subject)
+            if fixed and _one_edit(subject, fixed):
+                name = fixed
+    else:
+        payload = None
+    shown = (payload or {}).get("title") or name[:1].upper() + name[1:]
+    word = re.escape(name)
+    photos = _fresh_commons_images(name, limit=8, width=1280)
+    if not photos and shown.lower() != name.lower():
+        photos = _fresh_commons_images(shown, limit=8, width=1280)
+    ranked = []
+    for photo in photos:
+        title = photo.get("title") or ""
+        if ".svg" in title.lower() or not re.search(rf"\b{word}\b", title, re.I):
+            continue
+        if re.search(rf"\b{word}\s+[A-Z][a-z]+", title):
+            continue
+        starts = 0 if re.match(rf"(?i)^{word}\b", title) else 1
+        ranked.append((starts, len(title), photo))
+    if ranked:
+        photo = sorted(ranked)[0][2]
+        photo["thumbnail"] = _sharp_url(photo.get("thumbnail") or "")
+        photo["title"] = shown
+        return photo
+    original = ((payload or {}).get("originalimage") or {}).get("source") or ""
+    wide = _wide_commons(original) or _sharp_url(((payload or {}).get("thumbnail") or {}).get("source") or "")
+    if not wide or ".svg" in wide.lower() or (payload or {}).get("type") == "disambiguation":
         return None
-    thumb = (payload.get("thumbnail") or {}).get("source") or ""
-    if not thumb or ".svg" in thumb.lower():
-        return None
-    page = ((payload.get("content_urls") or {}).get("desktop") or {}).get("page") or ""
     return {
-        "thumbnail": thumb,
-        "page": page,
-        "title": payload.get("title") or subject,
+        "thumbnail": wide,
+        "page": ((payload.get("content_urls") or {}).get("desktop") or {}).get("page") or "",
+        "title": shown,
         "creator": "Wikimedia",
         "license": payload.get("description") or "See the Wikipedia page",
     }
+
+
+def _wide_commons(url):
+    """Turn a full Commons file address into a 1280-pixel copy."""
+    match = re.search(r"/wikipedia/commons/([0-9a-f]/[0-9a-f]{2}/[^/?#]+)", url or "")
+    if not match:
+        return ""
+    path = match.group(1)
+    filename = path.rsplit("/", 1)[-1]
+    return f"https://upload.wikimedia.org/wikipedia/commons/thumb/{path}/1280px-{requests.utils.unquote(filename)}"
 
 
 def word_reference(word):
