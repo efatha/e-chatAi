@@ -2468,7 +2468,12 @@ def wikipedia_definition(term, question=""):
         if head and head.lower() != subject.lower():
             direct = _resolved_summary(head)
     if not direct:
-        return None
+        fallback = _plain_dictionary(subject)
+        if not fallback and " " not in subject:
+            title = _suggested_word(subject)
+            if title:
+                fallback = _plain_dictionary(title.lower())
+        return fallback or None
     line = _plain_dictionary(subject)
     if not line and " " not in subject:
         title = _suggested_word(subject)
@@ -2656,28 +2661,28 @@ def _referred_title(summary):
     return match.group(1).strip()
 
 
-def _wikipedia_plain_summary(title):
-    """Article intro through the public Wikipedia API. Needs only requests."""
+def _summary_payload(title):
+    """The Wikipedia summary record for one page title."""
     try:
         response = requests.get(
             "https://en.wikipedia.org/api/rest_v1/page/summary/"
-            + requests.utils.quote(title.replace(" ", "_")),
+            + requests.utils.quote((title or "").replace(" ", "_")),
             headers={"User-Agent": WIKI_USER_AGENT, "Accept": "application/json"},
             timeout=16,
         )
         if response.status_code == 404:
             return None
         response.raise_for_status()
-        payload = response.json() or {}
+        return response.json() or {}
     except (requests.RequestException, ValueError) as exc:
         logger.warning("Wikipedia summary failed: %s", type(exc).__name__)
         return None
-        if response.status_code == 404:
-            return None
-        response.raise_for_status()
-        payload = response.json() or {}
-    except (requests.RequestException, ValueError) as exc:
-        logger.warning("Wikipedia summary failed: %s", type(exc).__name__)
+
+
+def _wikipedia_plain_summary(title):
+    """Article intro through the public Wikipedia API. Needs only requests."""
+    payload = _summary_payload(title)
+    if not payload:
         return None
     if payload.get("type") == "disambiguation":
         extract = (payload.get("extract") or "").strip()
@@ -2686,6 +2691,31 @@ def _wikipedia_plain_summary(title):
     if len(extract) < 40:
         return None
     return f"- {_trim(extract, 700)}"
+
+
+def article_image(term):
+    """The lead picture on the English Wikipedia page, after a one-letter spelling fix."""
+    subject = (term or "").strip()
+    if not subject:
+        return None
+    payload = _summary_payload(subject)
+    if not payload or payload.get("type") == "disambiguation" or not (payload.get("thumbnail") or {}).get("source"):
+        fixed = _suggested_word(subject) if " " not in subject else None
+        if fixed and fixed.lower() != subject.lower():
+            payload = _summary_payload(fixed)
+    if not payload or payload.get("type") == "disambiguation":
+        return None
+    thumb = (payload.get("thumbnail") or {}).get("source") or ""
+    if not thumb or ".svg" in thumb.lower():
+        return None
+    page = ((payload.get("content_urls") or {}).get("desktop") or {}).get("page") or ""
+    return {
+        "thumbnail": thumb,
+        "page": page,
+        "title": payload.get("title") or subject,
+        "creator": "Wikimedia",
+        "license": payload.get("description") or "See the Wikipedia page",
+    }
 
 
 def word_reference(word):

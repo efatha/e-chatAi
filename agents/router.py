@@ -39,6 +39,8 @@ from agents.knowledge_agent import (
     conditions_reply,
     botany_reply,
     science_images,
+    _one_edit,
+    article_image,
     wikipedia_definition,
     wikipedia_summary,
 )
@@ -815,6 +817,20 @@ def answer_question(
     if text and not has_file:
         pictured = picture_request(text)
         if pictured:
+            if len(pictured.split()) == 1:
+                lead = article_image(pictured)
+                if lead:
+                    reply = _with_name(
+                        f"Here is a picture of {lead['title']} from Wikipedia.",
+                        username,
+                    )
+                    return {
+                        "response": reply,
+                        "source": "knowledge",
+                        "provider": "wikipedia",
+                        "commons": lead,
+                        "focus": {"topic": lead["title"], "kind": "picture"},
+                    }
             photos = google_images(pictured, 3) if len(pictured.split()) >= 2 else commons_images(pictured, 3)
             if photos:
                 source_name = "an illustrative image" if len(pictured.split()) >= 2 else "Wikimedia Commons"
@@ -1157,7 +1173,7 @@ def _definition_from_local_or_wikipedia(text, independent, username):
         if photos:
             result["commons"] = photos
     else:
-        photo = (
+        photo = article_image(found["term"]) or (
             wikidata_image(found["term"])
             or commons_image(found["term"])
             or commons_image(found["term"].replace("-", " "))
@@ -1165,8 +1181,11 @@ def _definition_from_local_or_wikipedia(text, independent, username):
         label = " ".join(
             str(photo.get(key) or "") for key in ("title", "page", "thumbnail", "src")
         ).lower() if isinstance(photo, dict) else ""
+        title = str((photo or {}).get("title") or "") if isinstance(photo, dict) else ""
+        head = re.split(r"[\s(:]", title)[0]
         term_word = re.escape(found["term"])
-        if photo and ".svg" not in label and re.search(rf"\b{term_word}\b", label, re.I):
+        same_topic = bool(head) and (head.lower() == found["term"].lower() or _one_edit(found["term"], head))
+        if photo and ".svg" not in label and (same_topic or re.search(rf"\b{term_word}\b", label, re.I)):
             result["commons"] = photo
     return result
 

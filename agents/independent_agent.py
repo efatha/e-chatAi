@@ -431,13 +431,37 @@ def _linear_parts(expr):
     return Fraction(coefficient), Fraction(constant)
 
 
+def _check_line(left_raw, name, value):
+    """Substitute the answer back into the left side."""
+    plug = _show_fraction(value)
+    prepared = _prepare_unknown(left_raw, name)
+    numeric = prepared.replace("x", f"({value.numerator}/{value.denominator})")
+    try:
+        total = _eval_fraction(numeric)
+    except (ValueError, ZeroDivisionError, KeyError, SyntaxError):
+        return None
+    display = prepared.replace("*", " × ").replace("/", " ÷ ")
+    shown_plug = f"({plug})" if value < 0 or "/" in plug else plug
+    display = display.replace("x", shown_plug)
+    display = re.sub(r"(?<=[\d/)])\+", " + ", display)
+    display = re.sub(r"(?<=[\d/)])-", " − ", display)
+    product = re.fullmatch(r"(\d+)\*x([+-]\d+)?", prepared)
+    if product and value.denominator == 1:
+        times = int(product.group(1)) * value.numerator
+        tail = product.group(2) or ""
+        tail_shown = tail.replace("+", " + ").replace("-", " − ")
+        return f"Check: {display} = {times}{tail_shown} = {_show_fraction(total)}"
+    return f"Check: {display} = {_show_fraction(total)}"
+
+
 def _linear_equation(text):
     """Solve for one letter. A letter between two digits is multiplication, not the unknown."""
-    cleaned = re.sub(
-        r"(?i)\b(what|solve|find)\b.*$",
-        "",
-        text or "",
-    )
+    cleaned = re.sub(r"(?i)^\s*(solve|find)\b", "", text or "")
+    cleaned = re.sub(r"(?i),?\s*\band\b.*$", "", cleaned)
+    equals_at = cleaned.find("=")
+    what = re.search(r"(?i)\bwhat\b", cleaned)
+    if equals_at != -1 and what and what.start() > equals_at:
+        cleaned = cleaned[:what.start()]
     compact = re.sub(r"\s+", "", cleaned.lower())
     compact = compact.replace("×", "*").replace("÷", "/")
     compact = re.sub(r"(?<=\d):(?=\d)", "/", compact)
@@ -471,6 +495,9 @@ def _linear_equation(text):
         lines.append(f"{_show_fraction(coefficient)}{name} = {_show_fraction(moved)}")
     lines.append(f"Divide by {_show_fraction(coefficient)}, so {name} = {shown}")
     lines.append(f"Answer: {name} = {shown}")
+    check = _check_line(left_raw, name, value)
+    if check:
+        lines.append(check)
     pretty_left = left_raw.replace("*", " × ").replace("/", " ÷ ")
     pretty_right = right_raw.replace("*", " × ").replace("/", " ÷ ")
     return _steps(f"let's solve {pretty_left} = {pretty_right}.", lines)
