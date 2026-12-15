@@ -397,12 +397,21 @@ def _eval_fraction(expr):
     return walk(ast.parse(expr, mode="eval").body)
 
 
-def _prepare_unknown(side):
-    """3x7 is multiplication. 3x and x7 keep x as the unknown."""
-    text = re.sub(r"(?<=\d)x(?=\d)", "*", side)
-    text = re.sub(r"(?<=\d)(?=x)", "*", text)
-    text = re.sub(r"(?<=x)(?=\d)", "*", text)
-    return text
+def _unknown_name(compact):
+    """The one letter that stands for the unknown. A letter between two digits is multiply."""
+    kept = re.sub(r"(?<=\d)[a-z](?=\d)", "", compact or "")
+    letters = set(re.findall(r"[a-z]", kept))
+    if len(letters) != 1:
+        return None
+    return letters.pop()
+
+
+def _prepare_unknown(side, letter):
+    """3x7 is multiplication. 3x and x7 keep the letter as the unknown."""
+    text = re.sub(rf"(?<=\d){letter}(?=\d)", "*", side)
+    text = re.sub(rf"(?<=\d)(?={letter})", "*", text)
+    text = re.sub(rf"(?<={letter})(?=\d)", "*", text)
+    return text.replace(letter, "x")
 
 
 def _linear_parts(expr):
@@ -423,8 +432,7 @@ def _linear_parts(expr):
 
 
 def _linear_equation(text):
-    """Solve for x. An x between two digits is multiplication, not the unknown."""
-    from fractions import Fraction
+    """Solve for one letter. A letter between two digits is multiplication, not the unknown."""
     cleaned = re.sub(
         r"(?i)\b(what|solve|find)\b.*$",
         "",
@@ -433,11 +441,13 @@ def _linear_equation(text):
     compact = re.sub(r"\s+", "", cleaned.lower())
     compact = compact.replace("×", "*").replace("÷", "/")
     compact = re.sub(r"(?<=\d):(?=\d)", "/", compact)
-    if compact.count("=") != 1 or "x" not in compact:
+    compact = compact.strip(",.;")
+    name = _unknown_name(compact)
+    if compact.count("=") != 1 or not name:
         return None
     left_raw, right_raw = compact.split("=", 1)
-    left = _prepare_unknown(left_raw)
-    right = _prepare_unknown(right_raw)
+    left = _prepare_unknown(left_raw, name)
+    right = _prepare_unknown(right_raw, name)
     if "x" not in left + right:
         return None
     left_parts = _linear_parts(left)
@@ -452,13 +462,15 @@ def _linear_equation(text):
     value = (right_constant - left_constant) / coefficient
     shown = _show_fraction(value)
     moved = right_constant - left_constant
-    lines = ["x is the unknown in this equation."]
+    lines = [f"{name} is the unknown in this equation."]
     if re.search(r"[*/]", left_raw + right_raw):
-        lines.append(f"Multiply first, which leaves {_show_fraction(coefficient)}x = {_show_fraction(moved)}")
+        lines.append(
+            f"Multiply first, which leaves {_show_fraction(coefficient)}{name} = {_show_fraction(moved)}"
+        )
     elif left_constant != 0 or right_coefficient != 0 or right_constant != moved:
-        lines.append(f"{_show_fraction(coefficient)}x = {_show_fraction(moved)}")
-    lines.append(f"Divide by {_show_fraction(coefficient)}, so x = {shown}")
-    lines.append(f"Answer: x = {shown}")
+        lines.append(f"{_show_fraction(coefficient)}{name} = {_show_fraction(moved)}")
+    lines.append(f"Divide by {_show_fraction(coefficient)}, so {name} = {shown}")
+    lines.append(f"Answer: {name} = {shown}")
     pretty_left = left_raw.replace("*", " × ").replace("/", " ÷ ")
     pretty_right = right_raw.replace("*", " × ").replace("/", " ÷ ")
     return _steps(f"let's solve {pretty_left} = {pretty_right}.", lines)
