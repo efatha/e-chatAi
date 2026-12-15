@@ -177,6 +177,8 @@ def sports_reply(message, focus=None, conversation=None):
     text = _continue_headline(_bind(re.sub(r"\s+", " ", (message or "")).strip(), focus, conversation), conversation)
     if not text:
         return None
+    if re.search(r"\b(induction|theorem|proof|prove|lemma|axiom)\b", text, re.IGNORECASE):
+        return None
     on_side = _players_on_side(text)
     if on_side:
         return on_side
@@ -781,6 +783,8 @@ def _continue_headline(text, conversation):
     """Keep a best-matches question when the next line only moves the day."""
     if re.search(r"\b(top|best|biggest|popular)\b", text or "", re.IGNORECASE) and re.search(r"\bmatch", text or "", re.IGNORECASE):
         return text
+    if re.search(r"\b(match|matches|fixture|fixtures|scheduled)\b", text or "", re.IGNORECASE):
+        return text
     if not re.search(r"\b(tomorrow|today|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", text or "", re.IGNORECASE):
         return text
     if re.search(r"\b(score|result|standing|weather|table)\b", text or "", re.IGNORECASE):
@@ -1056,10 +1060,44 @@ _POPULAR_LEAGUES = (
     ("uefa.nations", "UEFA Nations League", 150),
     ("caf.nations_qual", "Africa Cup of Nations qualifying", 140),
     ("eng.league_cup", "EFL Cup", 180),
+    ("uefa.europa.conf", "UEFA Conference League", 120),
+    ("eng.2", "EFL Championship", 90),
+    ("sco.1", "Scottish Premiership", 70),
+    ("ned.1", "Eredivisie", 70),
+    ("por.1", "Primeira Liga", 70),
+    ("bel.1", "Belgian Pro League", 60),
+    ("tur.1", "Süper Lig", 60),
+    ("usa.1", "MLS", 60),
 )
 
 
-def _popular_fixtures(day):
+def _scheduled_matches(day):
+    """More than the headline tie: the leagues above, then the rest of that day's list."""
+    found, _popular = _popular_fixtures(day, limit=None)
+    seen = {_plain(item.get("title") or "") for item in found}
+    extra = []
+    for raw in (_get("eventsday.php", {"d": day.isoformat(), "s": "Soccer"}).get("events") or []):
+        event = _event(raw)
+        key = _plain(event.get("title") or "")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        extra.append({
+            "title": event["title"],
+            "date": event["date"],
+            "time": (event.get("local") or "")[:5],
+            "league": event.get("league") or "",
+            "venue": event.get("venue") or "",
+            "home_score": event.get("home"),
+            "away_score": event.get("away"),
+            "finished": (event.get("status") or "").upper() in {"FT", "AET", "PEN"},
+            "weight": 1,
+            "popular": False,
+        })
+    return (found + extra)[:24]
+
+
+def _popular_fixtures(day, limit=8):
     """Major-league and highly ranked fixtures on one date, strongest first."""
     ranks = _country_ranks()
     found = []
@@ -1074,9 +1112,11 @@ def _popular_fixtures(day):
             found.append(item)
     found.sort(key=lambda item: (item["popular"], item["weight"]), reverse=True)
     popular = [item for item in found if item["popular"]]
-    if len(found) <= 8:
+    if limit is None:
         return found, bool(popular)
-    return (popular or found)[:8], bool(popular)
+    if popular:
+        return popular[:limit], True
+    return found[:limit], False
 
 
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -1240,6 +1280,34 @@ def _league_board(text, slug, label, source, headline=False):
     today = datetime.now(_KAMPALA).date()
     asked, when = _asked_day(text, today)
     events = _espn_scoreboard(slug, asked) if asked else []
+    if re.search(r"\bnext\b", text or "", re.IGNORECASE) and not asked:
+        future = [
+            item for item in _espn_scoreboard(slug)
+            if (item.get("date") or "") >= today.isoformat() and not item.get("finished")
+        ]
+        asked_day = None
+        for offset in (1, 2, 3, 7, 14, 21, 30, 45):
+            if future:
+                break
+            day = today + timedelta(days=offset)
+            future = [item for item in _espn_scoreboard(slug, day) if not item.get("finished")]
+            if future:
+                asked_day = day
+        if not future:
+            return {
+                "text": (
+                    f"No upcoming {label} match is on the scoreboard I can read. "
+                    "I won't present an older result as the next match."
+                )
+            }
+        events = future[:6]
+        when = asked_day.isoformat() if asked_day else (events[0].get("date") or "the next listed day")
+        lines = _as_list([_board_line(item) for item in events])
+        heading = f"Next {label} match"
+        return {
+            "text": heading + ":\n" + "\n".join(lines) + "\n\nSource: [ESPN soccer](https://www.espn.com/soccer/), retrieved for this answer.",
+            "card": _match_card(heading, events),
+        }
     if not asked:
         upcoming = _espn_scoreboard(slug, today + timedelta(days=1))
         if upcoming:
@@ -1982,6 +2050,24 @@ def _day_answer(text):
             return {"text": f"No football match is listed as live for {day.isoformat()} in the sports database."}
     if not events:
         return {"text": f"The sports database has no matching football fixture for {label} ({day.isoformat()}, Africa/Kampala). I won't invent one."}
+    if not team:
+        chosen = _scheduled_matches(day)
+        if chosen:
+            lines = _as_list([_board_line(item) for item in chosen])
+            return {
+                "text": (
+                    f"Football matches listed for {day.isoformat()} (Africa/Kampala):\n"
+                    + "\n".join(lines)
+                    + "\n\nSource: [ESPN soccer](https://www.espn.com/soccer/), retrieved for this answer."
+                ),
+                "card": _match_card(f"Matches for {day.isoformat()}", chosen),
+            }
+        return {
+            "text": (
+                f"Nothing is listed on {day.isoformat()} (Africa/Kampala) in the leagues and cups I check: "
+                "the Premier League, La Liga, the Bundesliga, Serie A, Ligue 1, the European cups, and the EFL Cup."
+            )
+        }
     lines = _as_list([_event_line(_event(item)) for item in events[:8]])
     extra = f" {len(events) - 8} more are in the same list." if len(events) > 8 else ""
     return {"text": f"Football fixtures listed for {day.isoformat()}:\n" + "\n".join(lines) + extra + "\n\nSource: [ESPN soccer](https://www.espn.com/soccer/), retrieved for this answer."}
@@ -3266,8 +3352,9 @@ def _wiki(term, question):
 
 
 def _subject(text):
+    text = re.sub(r"['’]s\b", "", text or "")
     cleaned = re.sub(
-        r"\b(what|when|who|which|is|are|was|were|will|did|the|next|last|latest|final|match|result|score|of|for|does|do|play|playing|played|win|won|against|vs|versus|today|tomorrow|yesterday|live|fixture|fixtures|upcoming|club|team|time|his|her|happening|football|soccer|matches|they|starters|starting|start|starts|eleven|lineup|player|players|list|squad|roster|give|me|their)\b",
+        r"\b(what|when|who|which|is|are|was|were|will|did|the|next|last|latest|final|match|result|score|of|for|does|do|play|playing|played|win|won|against|vs|versus|today|tomorrow|yesterday|live|fixture|fixtures|upcoming|club|team|time|his|her|happening|football|soccer|matches|they|starters|starting|start|starts|eleven|lineup|player|players|list|squad|roster|give|me|their|most|recently|completed|finished|just|scheduled)\b",
         " ",
         text,
         flags=re.IGNORECASE,

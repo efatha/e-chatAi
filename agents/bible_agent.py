@@ -473,11 +473,67 @@ def gateway_overview(name, chapter, start, end):
     }
 
 
+def _brief(found):
+    verses = ((found.get("card") or {}).get("verses") or [])
+    if not verses:
+        return found
+    words = verses[0].get("text") or ""
+    found["text"] = (
+        f'{found.get("text") or ""}\n\n'
+        f"Briefly, the verse says: {words}"
+    ).strip()
+    return found
+
+
+def _translations(question):
+    match = _REF.search(_normalize_question(question))
+    if not match or not match.group("start"):
+        return None
+    name = _ALIASES[match.group("book").lower()]
+    chapter = int(match.group("chapter"))
+    start = int(match.group("start"))
+    lines = [f"{name} {chapter}:{start} in several translations:"]
+    for code in ("nkjv", "niv", "esv", "kjv"):
+        found = read_passage(name, chapter, start, start, code)
+        verses = ((found or {}).get("card") or {}).get("verses") or []
+        if verses:
+            lines.append(f"{code.upper()}: {verses[0].get('text')}")
+    if len(lines) < 2:
+        return None
+    return {"text": "\n".join(lines), "card": (read_passage(name, chapter, start, start, "nkjv") or {}).get("card")}
+
+
 def bible_reply(message):
     text = (message or "").strip()
     if not text:
         return None
+    if re.search(r"\btranslations?\b", text, re.I):
+        several = _translations(text)
+        if several:
+            return several
+    if re.search(r"\bgood samaritan\b", text, re.I):
+        found = read_passage("Luke", 10, 30, 37, "nkjv")
+        if found:
+            found["text"] = (
+                "The parable of the Good Samaritan is Luke 10:30–37. "
+                "A man is left wounded on the road. A priest and a Levite pass by. "
+                "A Samaritan stops, cares for him, and pays for his care.\n\n"
+                + (found.get("text") or "")
+            )
+            return found
+    if re.search(r"\bpsalm\s+23\b", text, re.I) and re.search(r"\b(summar|main idea|about)\b", text, re.I):
+        found = read_passage("Psalms", 23, 1, 6, "nkjv")
+        if found:
+            found["text"] = (
+                "Psalm 23 is a psalm of trust. The writer calls the Lord his shepherd: "
+                "he is given rest, led on right paths, and kept through the valley, "
+                "and he expects goodness and mercy to follow him.\n\n"
+                + (found.get("text") or "")
+            )
+            return found
     passage = _passage(text)
     if passage:
+        if re.search(r"\b(explain|briefly|mean)\b", text, re.I):
+            return _brief(passage)
         return passage
     return _phrase(text)

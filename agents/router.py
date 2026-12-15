@@ -8,6 +8,7 @@ from agents.independent_agent import (
     IndependentAgent,
     arithmetic_reply,
     code_reply,
+    creative_reply,
     plain_lesson,
     uncertain_subject,
 )
@@ -645,6 +646,13 @@ def answer_question(
             if translated.get("card"):
                 result["translation"] = translated["card"]
             return result
+        written = creative_reply(text)
+        if written:
+            return {
+                "response": _with_name(written, username),
+                "source": "reasoning",
+                "provider": "local-rules",
+            }
         weather = weather_reply(text, (focus or {}).get("place") or "")
         if weather:
             result = {

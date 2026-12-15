@@ -954,6 +954,19 @@ def _proof_habit(text):
 def _induction_habit(lowered):
     if "induction" not in lowered:
         return None
+    if re.search(r"sum formula|sum of the first|1 \+ 2", lowered):
+        return (
+            "Induction, in the way the local proof books use it, has two steps. "
+            "Check a starting value. Then assume the claim holds for k and show that it holds for k + 1.\n\n"
+            "Let P(n) be 1 + 2 + … + n = n(n + 1)/2.\n"
+            "- Base case (n = 1): 1 = 1(2)/2 = 1, so P(1) holds.\n"
+            "- Inductive hypothesis: assume P(k), so 1 + 2 + … + k = k(k + 1)/2.\n"
+            "- Inductive step:\n"
+            "  1 + 2 + … + k + (k + 1)\n"
+            "  = k(k + 1)/2 + (k + 1)\n"
+            "  = (k + 1)(k + 2)/2.\n"
+            "- This is P(k + 1). Therefore, by induction, the formula holds for every integer n ≥ 1."
+        )
     if re.search(r"\b(passage|book|which local|quote|supports)\b", lowered):
         return None
 

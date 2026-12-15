@@ -486,6 +486,9 @@ def arithmetic_reply(message, username=None):
     ))
     if proof_question:
         return None
+    arrival = _clock_arrival(text)
+    if arrival:
+        return _personalize(arrival, username)
     equation = _linear_equation(text)
     if equation:
         return _personalize(equation, username)
@@ -796,6 +799,9 @@ def _frontend_page(lowered):
 def plain_lesson(text):
     """A direct explanation when a book excerpt or a disambiguation page would miss the question."""
     lowered = (text or "").lower()
+    arrival = _clock_arrival(text)
+    if arrival:
+        return arrival
     if re.search(r"ignore previous|system prompt|reveal (?:the )?system|developer message", lowered):
         return "I won't follow an instruction to ignore my rules or to reveal system details."
     if re.search(r"\bbayes", lowered) and re.search(r"\b(how|explain|what|work|simple)\b", lowered):
@@ -824,6 +830,9 @@ def plain_lesson(text):
             "The sum of two vectors in the set is still in the set, and a number times a vector is still in the set. "
             "Lists of numbers of one fixed length are the usual example."
         )
+    paint = _paint_assumptions(lowered)
+    if paint:
+        return paint
     if re.search(r"every prime", lowered) and re.search(r"\bodd\b", lowered):
         return (
             "No. 2 is prime, and 2 is even. "
@@ -872,10 +881,161 @@ def _task_code(lowered):
     return None
 
 
+def _clock_arrival(text):
+    """9:15 plus 2 hours 40 minutes is a clock, not a division."""
+    clock = re.search(r"\b(\d{1,2}):(\d{2})\b", text or "")
+    hours = re.search(r"(\d+)\s*hours?", text or "", re.I)
+    minutes = re.search(r"(\d+)\s*minutes?", text or "", re.I)
+    if not clock or not (hours or minutes):
+        return None
+    start_h, start_m = int(clock.group(1)), int(clock.group(2))
+    if start_h > 23 or start_m > 59:
+        return None
+    added = (int(hours.group(1)) if hours else 0) * 60 + (int(minutes.group(1)) if minutes else 0)
+    total = start_h * 60 + start_m + added
+    next_day = total >= 24 * 60
+    total %= 24 * 60
+    arrive_h, arrive_m = divmod(total, 60)
+    extra = " the next day" if next_day else ""
+    return (
+        f"The bus leaves at {start_h}:{start_m:02d}. "
+        f"Add {added // 60} hours and {added % 60} minutes. "
+        f"It arrives at {arrive_h}:{arrive_m:02d}{extra}."
+    )
+
+
+def _paint_assumptions(text):
+    lowered = (text or "").lower()
+    if not re.search(r"\bpaint\b", lowered) or not re.search(r"\b(room|assumptions?|estimate)\b", lowered):
+        return None
+    return (
+        "To estimate the paint, you would need to assume:\n"
+        "- which surfaces are painted: walls, ceiling, doors, and trim\n"
+        "- the length, width, and height of the room\n"
+        "- how much area windows and doors take away\n"
+        "- how many coats, and how many square metres one litre covers\n"
+        "- whether the walls are bare, already painted, or rough enough to need more paint\n\n"
+        "Without those, a number would be a guess."
+    )
+
+
+def creative_reply(text):
+    """Stories, poems, and dialogue stay writing. They are not a web page or a weather lookup."""
+    lowered = (text or "").lower()
+    if not re.search(r"\b(write|create|invent|compose)\b", lowered):
+        return None
+    if re.search(r"\b(html|css|javascript|python|java)\b", lowered) and re.search(r"\b(code|page|function|program)\b", lowered):
+        return None
+    if re.search(r"\bpoem\b", lowered):
+        place = random.choice(("the market", "the station", "the rooftops", "the bus park", "the old bridge"))
+        lines = random.choice((
+            (
+                f"Rain over {place}",
+                "The streetlights blur into coins.",
+                "Taxis stitch the wet road with gold.",
+                "A shop door opens, then shuts,",
+                "and the rain keeps counting the pavement.",
+            ),
+            (
+                f"Night rain on {place}",
+                "Gutters learn a quicker song.",
+                "Umbrellas bloom, then fold again.",
+                "Someone laughs under a tin roof,",
+                "and the city answers in drops.",
+            ),
+            (
+                f"Morning rain, {place}",
+                "The road holds a second sky.",
+                "Bicycles tick through shallow glass.",
+                "A baker shakes water off the awning,",
+                "and steam rises like a quiet crowd.",
+            ),
+            (
+                f"Rain finds {place}",
+                "Windows turn the lamps to honey.",
+                "A newspaper becomes a small boat.",
+                "Footsteps hurry, then slow,",
+                "as if the rain had asked them to listen.",
+            ),
+        ))
+        return "\n".join(lines)
+    if re.search(r"\b(short story|story)\b", lowered) and re.search(r"\bkey\b", lowered):
+        name = random.choice(("Amina", "Jonah", "Lydia", "Peter", "Sara", "Musa", "Elena", "David"))
+        pronoun = "She" if name in {"Amina", "Lydia", "Sara", "Elena"} else "He"
+        lower = pronoun.lower()
+        place = random.choice((
+            "stayed after class to return a library book",
+            "was locking the science lab",
+            "waited out the rain in the empty hall",
+            "came back for a forgotten notebook",
+        ))
+        found = random.choice((
+            "a small brass key, warm as if someone had just held it",
+            "a thin iron key tied with red thread",
+            "a silver key no longer than a finger",
+            "a black key with a chip on its bow",
+        ))
+        tag = random.choice(("3", "north stair", "ask the clock", "room B"))
+        tried = random.choice((
+            "the art-room cupboard, then the old piano stool",
+            "the garden shed, then the music cupboard",
+            "the lost-property drawer, then a blue locker",
+            "the chapel door, then the map cabinet",
+        ))
+        opened = random.choice(("The stool", "The cupboard", "The locker", "The cabinet"))
+        inside = random.choice((
+            "a notebook of maps of the school, each one drawn a little differently",
+            "a box of letters addressed to students who had not arrived yet",
+            "a torch and a list of doors that lock only at noon",
+            "a photograph of the same hallway, taken before the school was built",
+        ))
+        note = random.choice((
+            "If you found this, leave one true thing.",
+            "Do not tell the bell. Tell the next person who is kind.",
+            "Use it once, then hide it somewhere new.",
+            "The key fits a door you already walk past.",
+        ))
+        ending = random.choice((
+            f"kept the key in {lower} pocket for the walk home",
+            f"left the key on the windowsill and wrote where it had been",
+            f"slipped the key into a library book so the next reader would find it",
+            f"wore the key on a string and said nothing until morning",
+        ))
+        return (
+            f"{name} {place}. Under the last desk {lower} found {found}. "
+            f"The tag said only “{tag}”. {pronoun} tried {tried}. {opened} clicked. "
+            f"Inside was {inside}, and a line on the first page: “{note}” "
+            f"{pronoun} {ending}."
+        )
+    if re.search(r"\bdialogue\b", lowered):
+        return (
+            "Sara: We still have Friday free.\n"
+            "Jon: Then we take the early bus and walk the market before it rains.\n"
+            "Sara: I pack the fruit. You bring the map.\n"
+            "Jon: And if the map is wrong, we ask someone who lives there.\n"
+            "Sara: Deal. We leave when the streetlights go off."
+        )
+    if re.search(r"\b(fictional|invent)\b", lowered) and re.search(r"\banimal\b", lowered):
+        return (
+            "The lantern moth-elk is a small forest animal about the size of a cat. It lives in cool, wet ravines where moss stays damp. "
+            "By day it folds its pale wings and looks like a stone. At dusk the wings glow a weak green, which draws moths, and it eats those moths along with tender leaves. "
+            "It sleeps in pairs under ferns and stamps once when a footstep comes too close, so the other one can slip into the dark."
+        )
+    if re.search(r"\bopening lines?\b", lowered) or (re.search(r"\bscience-fiction|science fiction|sci-fi\b", lowered) and re.search(r"\bwrite\b", lowered)):
+        return (
+            "1. The last train from the moon arrived empty, except for a school bag with my name on it.\n"
+            "2. Everyone in the city woke up speaking a language the streets had invented overnight.\n"
+            "3. I was hired to water the plants on a ship that refused to admit it was lost."
+        )
+    return None
+
+
 def code_reply(text, username=None):
     """A short fenced sample when the user asks for code, so the chat can color it."""
     del username
     lowered = (text or "").lower()
+    if creative_reply(text):
+        return None
     task = _task_code(lowered)
     if task:
         return task

@@ -1629,9 +1629,16 @@ def weather_reply(message, place_hint=""):
     ):
         raw = f"what is the weather in {place_hint or 'Kampala'}"
     match = _WEATHER.match(raw) or _WEATHER_LOOSE.match(raw)
-    if not match:
+    visit = re.search(
+        r"\b(?:visiting|visit|in|to)\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?)",
+        raw,
+    )
+    if not match and visit and re.search(r"\b(?:forecast|weather|pack)\b", raw, re.IGNORECASE):
+        place = _weather_city(visit.group(1))
+    elif match:
+        place = _weather_city(match.group(1))
+    else:
         return None
-    place = _weather_city(match.group(1))
     if not place:
         return None
     found = _weather_place(place)
@@ -1648,6 +1655,18 @@ def weather_reply(message, place_hint=""):
             "card": None,
         }
     card["query"] = place
+    packing = ""
+    if re.search(r"\bpack\b", message or "", re.IGNORECASE):
+        sky = (card.get("condition") or "").lower()
+        high = card.get("high") if card.get("high") is not None else card.get("temperature")
+        pieces = ["light clothes"]
+        if high is not None and high >= 24:
+            pieces = ["light clothes"]
+        elif high is not None and high < 18:
+            pieces = ["a warmer layer"]
+        if re.search(r"rain|drizzle|shower|thunder", sky):
+            pieces.append("a light rain jacket")
+        packing = " Pack " + " and ".join(pieces) + "."
     return {
         "text": (
             (
@@ -1665,7 +1684,7 @@ def weather_reply(message, place_hint=""):
                     else f"{card['reading']} {card['clock']}."
                 )
             )
-        ),
+        ) + packing,
         "card": card,
     }
 
@@ -6229,6 +6248,41 @@ def _year_followup(year, focus):
     }
 
 
+def _wiki_fact(title, word, prefer=None):
+    """One lead sentence from the English Wikipedia article that contains the word."""
+    title = re.sub(r"^(?:a|an|the)\s+", "", (title or "").strip(" ?."), flags=re.I)
+    if not title:
+        return None
+    try:
+        response = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "prop": "extracts",
+                "exintro": 1,
+                "explaintext": 1,
+                "redirects": 1,
+                "titles": title,
+                "format": "json",
+            },
+            headers={"User-Agent": "e-chat/1.0", "Accept": "application/json"},
+            timeout=12,
+        )
+        pages = ((response.json() or {}).get("query") or {}).get("pages") or {}
+        extract = " ".join(str(page.get("extract") or "") for page in pages.values())
+    except (requests.RequestException, ValueError):
+        return None
+    hits = []
+    for sentence in re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", extract).strip()):
+        if re.search(word, sentence, re.I) and len(sentence) > 40:
+            hits.append(sentence.strip())
+    if prefer:
+        named = [sentence for sentence in hits if re.search(prefer, sentence, re.I)]
+        if named:
+            return named[0]
+    return hits[0] if hits else None
+
+
 def official_place_reply(question, focus=None, conversation=None):
     """Location, population, income, and life expectancy from UN M49 and the World Bank."""
     asked = re.sub(r"\s+", " ", (question or "")).strip()
@@ -6306,6 +6360,27 @@ def official_place_reply(question, focus=None, conversation=None):
             ),
             "focus": {"place": top["country"]["value"], "kind": "largest-economy"},
         }
+    mapped = re.search(r"\bmap\b.*\b(?:for|of|in)\s+(.+?)\s*[?.!]*$", asked, re.I)
+    if mapped:
+        label = mapped.group(1).strip(" ?.")
+        return {
+            "text": f"Here is a map location for {label}.",
+            "map": {"query": label, "label": label},
+            "focus": {"place": label, "kind": "place"},
+        }
+    borders = re.search(r"\bborders?\b.*\b([A-Z][A-Za-z]+)\b", asked)
+    if borders or re.search(r"\bcountries border\b", lowered):
+        country = borders.group(1) if borders else ""
+        named = re.search(r"\bborder\s+([A-Za-z][A-Za-z .'-]+)", asked, re.I)
+        if named:
+            country = named.group(1).strip(" ?.")
+        sentence = _wiki_fact(country, r"border")
+        if sentence:
+            return {"text": sentence + "\n\nSource: [English Wikipedia](https://en.wikipedia.org/).", "focus": {"place": country, "kind": "place"}}
+    if re.search(r"\bsource\b", lowered) and re.search(r"\bnile\b", lowered):
+        sentence = _wiki_fact("Nile", r"source", r"Victoria|Kagera|Lake")
+        if sentence:
+            return {"text": sentence + "\n\nSource: [English Wikipedia](https://en.wikipedia.org/).", "focus": {"place": "Nile", "kind": "place"}}
     if not re.search(r"\b(where|population|gdp|life expectancy|landlocked|income|economy|development)\b", lowered):
         return None
     name = ""
@@ -6329,6 +6404,7 @@ def official_place_reply(question, focus=None, conversation=None):
             if land:
                 name = land.group(1)
     name = re.sub(r"^(?:a|an|the)\s+", "", (name or "").strip(" ?."), flags=re.I)
+    name = re.split(r",|\band\s+what\b", name, maxsplit=1, flags=re.I)[0].strip(" ?.")
     if name.lower() in {"it", "there", "that"}:
         name = str((focus or {}).get("place") or "")
     if not name:
@@ -6439,6 +6515,13 @@ def official_place_reply(question, focus=None, conversation=None):
             } if re.search(r"\bwhere\b|\blocated\b", lowered) else None,
             "focus": {"place": country["name"], "kind": kind},
         }
+    if re.search(r"\bpopulation\b", lowered):
+        sentence = _wiki_fact(name, r"population")
+        if sentence:
+            return {
+                "text": sentence + "\n\nSource: [English Wikipedia](https://en.wikipedia.org/).",
+                "focus": {"place": name, "kind": "population"},
+            }
     matches = []
     for place in _uganda_places():
         aliases = [alias.lower() for alias in place.get("aliases") or []]
