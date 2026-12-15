@@ -1153,7 +1153,11 @@ def _definition_from_local_or_wikipedia(text, independent, username):
             or commons_image(found["term"])
             or commons_image(found["term"].replace("-", " "))
         )
-        if photo:
+        label = " ".join(
+            str(photo.get(key) or "") for key in ("title", "page", "thumbnail", "src")
+        ).lower() if isinstance(photo, dict) else ""
+        term_word = re.escape(found["term"])
+        if photo and ".svg" not in label and re.search(rf"\b{term_word}\b", label, re.I):
             result["commons"] = photo
     return result
 

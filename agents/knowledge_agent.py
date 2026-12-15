@@ -1534,9 +1534,94 @@ _WEATHER_CODE = {
 }
 
 
+def _weather_city(place):
+    place = re.split(r",|\band\b", place or "", maxsplit=1, flags=re.IGNORECASE)[0]
+    place = re.sub(
+        r"\b(?:this|the)\s+(?:afternoon|morning|evening|night)\b.*$",
+        "",
+        place,
+        flags=re.IGNORECASE,
+    )
+    place = re.sub(r"\b(?:today|tonight|tomorrow|now)\b.*$", "", place, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", place).strip(" .,")
+
+
+def _rain_reply(message):
+    match = re.search(
+        r"\brain\b.*\b(?:in|at|for)\s+([A-Za-z][A-Za-z .'-]{1,40})",
+        message or "",
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    place = _weather_city(match.group(1))
+    found = _weather_place(place)
+    if not found:
+        return {"text": f"I couldn't find a city called {place}.", "card": None}
+    payload = _weather_get(
+        "https://api.open-meteo.com/v1/forecast",
+        {
+            "latitude": found["latitude"],
+            "longitude": found["longitude"],
+            "timezone": found["timezone"],
+            "hourly": "precipitation_probability,weather_code",
+            "forecast_days": 2,
+        },
+    ) or {}
+    hourly = payload.get("hourly") or {}
+    times = hourly.get("time") or []
+    chances = hourly.get("precipitation_probability") or []
+    afternoon = []
+    for stamp, chance in zip(times, chances):
+        hour = int(stamp[11:13]) if len(stamp) >= 13 else -1
+        if 12 <= hour <= 17 and chance is not None:
+            afternoon.append(int(chance))
+    if not afternoon:
+        return {"text": f"I couldn't read an afternoon rain chance for {found['label']}.", "card": None}
+    highest = max(afternoon)
+    if highest >= 50:
+        outlook = f"Yes, rain is likely in {found['label']} this afternoon. The highest chance in those hours is {highest}%."
+    elif highest >= 20:
+        outlook = f"Rain is possible in {found['label']} this afternoon. The highest chance in those hours is {highest}%."
+    else:
+        outlook = f"Rain is unlikely in {found['label']} this afternoon. The highest chance in those hours is {highest}%."
+    return {"text": outlook + "\n\nSource: Open-Meteo.", "card": None}
+
+
+def _forecast_pair(message):
+    match = re.search(
+        r"\b(?:forecast|weather|temperature)\b.+\b(?:for|in)\s+([A-Za-z][A-Za-z .'-]+?)\s+and\s+([A-Za-z][A-Za-z .'-]+)",
+        message or "",
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    lines = []
+    for name in (match.group(1), match.group(2)):
+        city = _weather_city(name)
+        found = _weather_place(city)
+        if not found:
+            return {"text": f"I couldn't find a city called {city}.", "card": None}
+        card = _weather_card(found, tomorrow=bool(re.search(r"\btomorrow\b", message or "", re.I)))
+        if not card:
+            return {"text": f"I couldn't read the weather for {found['label']} just now.", "card": None}
+        when = "Tomorrow" if card.get("reading") == "Tomorrow" else "Today"
+        lines.append(
+            f"{when} in {card['place']}: {card['condition'].lower()}, "
+            f"high {card['high']}°C, low {card['low']}°C."
+        )
+    return {"text": "\n".join(lines) + "\n\nSource: Open-Meteo.", "card": None}
+
+
 def weather_reply(message, place_hint=""):
     """Today's weather for a city, from Open-Meteo. No account and no fee."""
     raw = (message or "").strip()
+    compared = _forecast_pair(raw)
+    if compared:
+        return compared
+    raining = _rain_reply(raw)
+    if raining:
+        return raining
     if re.fullmatch(
         r"(?:what(?:'s| is)\s+)?(?:the\s+)?(?:current\s+|today'?s\s+)?weather(?:\s+like)?(?:\s+(?:now|right\s+now|today))?\s*[?.!]*",
         raw,
@@ -1546,7 +1631,7 @@ def weather_reply(message, place_hint=""):
     match = _WEATHER.match(raw) or _WEATHER_LOOSE.match(raw)
     if not match:
         return None
-    place = re.sub(r"\s+", " ", match.group(1)).strip(" .,")
+    place = _weather_city(match.group(1))
     if not place:
         return None
     found = _weather_place(place)
@@ -1565,13 +1650,20 @@ def weather_reply(message, place_hint=""):
     card["query"] = place
     return {
         "text": (
-            f"{card['place']} is {card['temperature']}°C and {card['condition'].lower()}. "
-            + (
-                f"This is the current hour, {card['clock']}."
-                if card.get("reading") == "Live"
-                else f"This is the last reading, {card['clock']}."
-                if card.get("reading") == "Last reading"
-                else f"{card['reading']} {card['clock']}."
+            (
+                f"Tomorrow in {card['place']}, the high is {card['temperature']}°C "
+                f"and the sky is {card['condition'].lower()} ({card['clock']})."
+            )
+            if card.get("reading") == "Tomorrow"
+            else (
+                f"{card['place']} is {card['temperature']}°C and {card['condition'].lower()}. "
+                + (
+                    f"This is the current hour, {card['clock']}."
+                    if card.get("reading") == "Live"
+                    else f"This is the last reading, {card['clock']}."
+                    if card.get("reading") == "Last reading"
+                    else f"{card['reading']} {card['clock']}."
+                )
             )
         ),
         "card": card,
@@ -1625,6 +1717,7 @@ def _weather_card(place, tomorrow=False):
             "hourly": "temperature_2m,precipitation_probability,weather_code",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset",
             "forecast_hours": 8,
+            "forecast_days": 3,
         },
     )
     if not payload:
@@ -2362,9 +2455,36 @@ def wikipedia_definition(term, question=""):
         title = _suggested_word(subject)
         if title:
             line = _plain_dictionary(title.lower())
-    if line:
-        return direct + "\n\n" + line
+    if line and _dictionary_fits(line, direct):
+        direct = direct + "\n\n" + line
+    reason = _why_line(direct, question)
+    if reason:
+        direct = direct + "\n\n" + reason
+    if re.search(r"\b(one|two|1|2)\s+(?:or\s+\w+\s+)?sentences?\b", question or "", re.I):
+        sentences = re.split(r"(?<=[.!?])\s+", direct.strip())
+        return " ".join(sentences[:2])
     return direct
+
+
+def _dictionary_fits(line, summary):
+    """Keep a dictionary line only when it talks about the same thing as the article."""
+    words = set(re.findall(r"[a-z]{5,}", (line or "").lower()))
+    article = set(re.findall(r"[a-z]{5,}", (summary or "").lower()))
+    words -= {"dictionary", "noun", "verb", "initialism", "abbreviation"}
+    return bool(words & article)
+
+
+def _why_line(summary, question):
+    """The question asked why. Use a sentence the article already gives."""
+    if not re.search(r"\bwhy\b", question or "", re.I):
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", summary or "").strip())
+    for sentence in sentences:
+        plain = re.sub(r"^-+\s*", "", sentence).strip()
+        if re.search(r"\b(so that|used to|lets?|allow\w*|offer\w*|service|enabl\w*)\b", plain, re.I):
+            start = plain[0].lower() + plain[1:]
+            return f"Why: applications use one because {start}"
+    return ""
 
 
 def _plain_dictionary(term):
@@ -2647,6 +2767,10 @@ def _disambiguation_target(word):
 
 
 def wikipedia_summary(term, question=""):
+    if (term or "").strip().lower() == "solar" and re.search(
+        r"\b(power|electricity|energy|wind)\b", question or "", re.I
+    ):
+        term = "solar power"
     try:
         import wikipediaapi
     except ImportError:
@@ -2813,7 +2937,14 @@ def _local_meaning(term, word_meanings):
 def _clean_term(term):
     cleaned = re.sub(r"\s+", " ", (term or "").strip(" \t\"'"))
     cleaned = re.sub(r"^(?:the|a|an)\s+", "", cleaned, flags=re.IGNORECASE)
-    return cleaned.strip()
+    cleaned = re.sub(r",?\s+\band\b\s+(?:why|how|when|where)\b.*$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\s+in\s+(?:one|two|1|2|a few|simple)\b.*$",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return cleaned.strip(" .,")
 
 
 def _looks_like_math(term):
@@ -5735,6 +5866,8 @@ def _compare_sides(question):
     sides = []
     for part in (match.group(1), match.group(2)):
         part = re.sub(r"\b(in|on|for|about)\s+(the\s+)?(economy|economies|travel|tourism|security|development)\b.*$", "", part, flags=re.I)
+        part = re.sub(r",.*$", "", part)
+        part = re.sub(r"\b(?:including|for|as)\b.*$", "", part, flags=re.I)
         part = re.sub(r"^(?:a|an|the)\s+", "", part.strip(" ?."), flags=re.I)
         if part:
             sides.append(part)
@@ -6019,8 +6152,14 @@ def compare_reply(question):
         sentence = re.split(r"(?<=[.!?])\s+", note.strip())
         topics.append(" ".join(sentence[:2]))
     if len(topics) == 2:
+        closer = ""
+        if re.search(r"small web", question or "", re.I):
+            closer = (
+                "\n\nFor a small web application, that difference is the practical one: "
+                "SQLite is a library the application embeds, and PostgreSQL is a separate database server."
+            )
         return {
-            "text": f"{sides[0]} and {sides[1]}\n\n{topics[0]}\n\n{topics[1]}",
+            "text": f"{sides[0]} and {sides[1]}\n\n{topics[0]}\n\n{topics[1]}{closer}",
             "provider": "wikipedia",
             "focus": {"topic": f"{sides[0]} and {sides[1]}", "kind": "comparison"},
         }

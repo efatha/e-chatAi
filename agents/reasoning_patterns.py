@@ -341,6 +341,13 @@ def _mark_example(sentence):
     )
 
 
+def _clip_compare_side(part):
+    part = re.sub(r",.*$", "", part or "")
+    part = re.sub(r"\b(?:including|for|as)\b.*$", "", part, flags=re.IGNORECASE)
+    part = re.sub(r"^(?:a|an|the)\s+", "", part.strip(" ?.!\"'"), flags=re.IGNORECASE)
+    return part.strip(" ?.!")
+
+
 def _comparison_name(term):
     term = term.strip(" \t?.!\"'“”‘’")
     return re.sub(r"^(?:a|an|the)\s+", "", term)
@@ -353,14 +360,15 @@ def _pair(lowered):
         r"(.+?) better than (.+)",
         r"(?:what(?:'s| is)\s+)?(?:the\s+)?(?:compare|comparison of|comparison between|"
         r"difference between|difference of) (.+?) (?:and|vs\.?|versus|with) (.+)",
+        r"how (?:do|does|did) (.+?) and (.+?) differ",
         r"(.+?) (?:vs\.?|versus) (.+)",
     )
     for pattern in patterns:
         match = re.search(pattern, lowered)
         if not match:
             continue
-        left = match.group(1).strip(" ?.!")
-        right = match.group(2).strip(" ?.!")
+        left = _clip_compare_side(match.group(1))
+        right = _clip_compare_side(match.group(2))
         if left and right and left != right:
             return left, right
     return None
