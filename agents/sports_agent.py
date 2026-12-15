@@ -793,7 +793,9 @@ def _continue_headline(text, conversation):
             continue
         role = item.get("role") or ""
         if role in {"", "assistant"} and (
-            "popular teams playing" in norm or "next popular fixtures" in norm or "no popular club is listed" in norm
+            "popular teams playing" in norm or "next popular fixtures" in norm
+            or "no popular club is listed" in norm or "nothing is listed on" in norm
+            or "matches listed for" in norm or "best matches for" in norm
         ):
             return f"best matches {_day_word(text)}"
         if role in {"", "user"} and re.search(r"\b(top|best|biggest|popular)\b", content, re.IGNORECASE) and re.search(r"\bmatch", content, re.IGNORECASE):
@@ -1024,15 +1026,15 @@ def _competition_board(text):
     if not chosen:
         return {
             "text": (
-                f"No fixture on {day.isoformat()} (Africa/Kampala) is in a major league "
-                "or involves a popular club. I won't present a smaller league as a top match."
+                f"Nothing is listed on {day.isoformat()} (Africa/Kampala) in the leagues and cups I check: "
+                "the Premier League, La Liga, the Bundesliga, Serie A, Ligue 1, the European cups, and the EFL Cup."
             )
         }
     lines = _as_list([_board_line(item) for item in chosen])
     if popular:
-        heading = f"Top matches for {day.isoformat()} (Africa/Kampala)"
+        heading = f"Best matches for {day.isoformat()} (Africa/Kampala)"
     else:
-        heading = f"No popular club is listed on {day.isoformat()} (Africa/Kampala). The major-league match that day"
+        heading = f"Matches listed for {day.isoformat()} (Africa/Kampala)"
     return {
         "text": (
             f"{heading}:\n"
@@ -1053,6 +1055,7 @@ _POPULAR_LEAGUES = (
     ("uefa.europa", "UEFA Europa League", 160),
     ("uefa.nations", "UEFA Nations League", 150),
     ("caf.nations_qual", "Africa Cup of Nations qualifying", 140),
+    ("eng.league_cup", "EFL Cup", 180),
 )
 
 
@@ -1071,6 +1074,8 @@ def _popular_fixtures(day):
             found.append(item)
     found.sort(key=lambda item: (item["popular"], item["weight"]), reverse=True)
     popular = [item for item in found if item["popular"]]
+    if len(found) <= 8:
+        return found, bool(popular)
     return (popular or found)[:8], bool(popular)
 
 
@@ -1885,6 +1890,7 @@ _MAJOR_CLUBS = (
     "liverpool", "arsenal", "chelsea", "tottenham", "juventus", "inter", "milan",
     "napoli", "paris saint-germain", "dortmund", "leverkusen", "leipzig", "atletico", "ajax", "benfica", "porto",
     "marseille", "monaco", "lyon",
+    "man city", "man utd", "spurs", "psg",
 )
 
 

@@ -142,6 +142,33 @@ class ConversationMemory:
                 (username.strip().lower(), key.strip().lower(), value.strip()[:200]),
             )
 
+    def stated_facts(self, conversation_id):
+        """The latest 'my X is Y' statement for each X in this conversation."""
+        found = {}
+        for item in self.recent(conversation_id, limit=100, role="user"):
+            statement = _FACT.search(str(item.get("content") or "").strip())
+            if not statement:
+                continue
+            key = self._normalize_key(statement.group(1))
+            value = statement.group(2).strip(" .!?")
+            value = re.split(r"\.\s+please\b", value, flags=re.I)[0].strip(" .!?")
+            if key and value:
+                found[key] = value
+        return found
+
+    def forget_stated(self, conversation_id):
+        """Drop the preference sentences the user asked to forget."""
+        if not conversation_id:
+            return
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT id, content FROM messages WHERE conversation_id = ? AND role = 'user'",
+                (conversation_id,),
+            ).fetchall()
+            for row in rows:
+                if _FACT.search(str(row["content"] or "").strip()):
+                    connection.execute("DELETE FROM messages WHERE id = ?", (row["id"],))
+
     def recall(self, conversation_id, question):
         """Answer a direct question about a fact the user previously stated."""
         asked = _FACT_QUESTION.fullmatch(str(question or "").strip())
@@ -156,6 +183,7 @@ class ConversationMemory:
             key = self._normalize_key(statement.group(1))
             if key == wanted:
                 value = statement.group(2).strip(" .!?")
+                value = re.split(r"\.\s+please\b", value, flags=re.I)[0].strip(" .!?")
                 return f"You told me your {key} is {value}."
         return None
 

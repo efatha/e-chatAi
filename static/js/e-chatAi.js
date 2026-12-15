@@ -944,9 +944,12 @@ const renderStoredMessage = (item) => {
     ? '<img class="bot-avatar" src="/static/images/artificial-intelligence.gif" alt="">'
     : "";
   const peeled = peelSearchNote(item.content || "");
-  const body = /\[[^\]]+\]\(https?:\/\//.test(peeled.body)
-    ? highlightMarks(formatMarked(peeled.body))
-    : highlightMarks(paintDefinition(peeled.body));
+  const hasFence = /```[a-zA-Z0-9+#]*\n[\s\S]*?```/.test(peeled.body);
+  const body = hasFence
+    ? highlightMarks(renderReply(peeled.body, []))
+    : (/\[[^\]]+\]\(https?:\/\//.test(peeled.body)
+      ? highlightMarks(formatMarked(peeled.body))
+      : highlightMarks(paintDefinition(peeled.body)));
   const element = createMsgElement(
     `${avatar}<div class="message-text">${body}</div>`,
     classes
@@ -1183,6 +1186,16 @@ const renderReply = (text, blocks) => {
     if (prose) html += `<div class="reply-prose">${colorWords(escapeHtml(prose)).replace(/\n/g, "<br>")}</div>`;
     const language = (match[1] || "code").toLowerCase();
     const source = match[2].replace(/\n$/, "");
+    if (language === "steps") {
+      const lines = source.split("\n").map((line) => line.trim()).filter(Boolean);
+      html += `<div class="math-card">${lines.map((line) => {
+        const answer = line.startsWith("Answer:");
+        const text = answer ? line.slice(7).trim() : line;
+        return `<p class="${answer ? "math-answer" : "math-line"}">${escapeHtml(text)}</p>`;
+      }).join("")}</div>`;
+      cursor = match.index + match[0].length;
+      continue;
+    }
     blocks.push(source);
     const labels = { html: "HTML", python: "Python", java: "Java", css: "CSS", javascript: "JavaScript" };
     const label = labels[language] || language.toUpperCase();

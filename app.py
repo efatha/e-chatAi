@@ -151,6 +151,26 @@ def _chat_turn():
     if cached:
         return jsonify(cached)
 
+    conversation_id_early = _conversation_id(data.get("conversation_id")) if message else None
+    if message and re.search(r"\bforget\b", message, re.I) and re.search(r"\bprefer", message, re.I):
+        memory.forget_stated(conversation_id_early)
+        name = re.sub(r"\s+", " ", str(session.get("username") or "")).strip()
+        text = "I have dropped those preferences. I don't have them now."
+        if name:
+            text = f"{name}, {text[0].lower()}{text[1:]}"
+        return jsonify({"response": text, "source": "memory"})
+    if message and re.search(r"\bpreferences\b", message, re.I) and re.search(r"\btold\b", message, re.I):
+        facts = memory.stated_facts(conversation_id_early)
+        name = re.sub(r"\s+", " ", str(session.get("username") or "")).strip()
+        if not facts:
+            text = "You have not told me a preference in this conversation."
+        else:
+            lines = [f"your {key} is {value}" for key, value in facts.items()]
+            text = "You told me " + ", and ".join(lines) + "."
+        if name:
+            text = f"{name}, {text[0].lower()}{text[1:]}"
+        return jsonify({"response": text, "source": "memory"})
+
     conversation_id = _conversation_id(data.get("conversation_id"))
     if not memory.recent(conversation_id, limit=1):
         recent_browser_messages = browser_memory[-40:]

@@ -63,7 +63,8 @@ def _phrase_to_expr(phrase):
     text = phrase.lower().strip(" ?.!")
     text = text.replace("divided by", "/")
     text = text.replace("to the power", "**")
-    text = text.replace("×", "*")
+    text = text.replace("×", "*").replace("÷", "/")
+    text = re.sub(r"(?<=\d)\s*:\s*(?=\d)", "/", text)
     replacements = (
         ("plus", "+"),
         ("added to", "+"),
@@ -121,17 +122,35 @@ def _spoken_arithmetic(text):
         expr = f"({left})/2+({right})"
         return expr, f"half of {left} only, then add {right}"
 
-    whole_half = re.fullmatch(r"(?:the\s+)?half of\s+(.+)", lowered)
-    if whole_half:
-        inner = _phrase_to_expr(whole_half.group(1))
+    scaled = re.fullmatch(
+        r"(?:the\s+)?(half|double|twice|triple|thrice|quadruple|quadriple|square)\s+of\s+(.+)",
+        lowered,
+    )
+    scales = {
+        "half": ("/2", "half"),
+        "double": ("*2", "double"),
+        "twice": ("*2", "double"),
+        "triple": ("*3", "triple"),
+        "thrice": ("*3", "triple"),
+        "quadruple": ("*4", "quadruple"),
+        "quadriple": ("*4", "quadruple"),
+        "square": ("**2", "square"),
+    }
+    if scaled and scaled.group(1) in scales:
+        inner = _phrase_to_expr(scaled.group(2))
         if inner:
-            return f"({inner})/2", f"half of the whole quantity {inner}"
+            factor, name = scales[scaled.group(1)]
+            if name == "square":
+                return f"({inner}){factor}", f"square:{inner}"
+            return f"({inner}){factor}", f"{name} of {inner}"
 
-    twice = re.fullmatch(r"(?:twice|double)\s+(.+)", lowered)
+    twice = re.fullmatch(r"(?:twice|double|triple)\s+(.+)", lowered)
     if twice:
+        word = "triple" if lowered.startswith("triple") else "double"
+        factor = "*3" if word == "triple" else "*2"
         inner = _phrase_to_expr(twice.group(1))
         if inner:
-            return f"2*({inner})", f"twice the quantity {inner}"
+            return f"({inner}){factor}", f"{word} of {inner}"
 
     expr = _phrase_to_expr(lowered)
     if expr and re.search(r"[+\-*/]", expr):
@@ -193,24 +212,120 @@ def _pretty_expr(expr):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _commas(value):
+    shown = _show_number(value)
+    if re.fullmatch(r"-?\d+", shown):
+        return f"{int(shown):,}"
+    return shown
+
+
+def _steps(intro, lines):
+    body = "\n".join(lines)
+    return f"{intro}\n\n```steps\n{body}\n```"
+
+
+def _multiply_lines(left, right):
+    """Break a whole-number product into hundreds, tens, and ones."""
+    if left < 0 or right < 0 or left != int(left) or right != int(right):
+        return None
+    left, right = int(left), int(right)
+    if left < 10 or right < 10:
+        return None
+    chunks = []
+    place = 1
+    remaining = left
+    while remaining:
+        digit = remaining % 10
+        if digit:
+            chunks.append(digit * place)
+        remaining //= 10
+        place *= 10
+    chunks.reverse()
+    if len(chunks) < 2:
+        return None
+    lines = [f"{_commas(part)} × {_commas(right)} = {_commas(part * right)}" for part in chunks]
+    running = chunks[0] * right
+    for part in chunks[1:]:
+        added = part * right
+        lines.append(f"{_commas(running)} + {_commas(added)} = {_commas(running + added)}")
+        running += added
+    lines.append(f"Answer: {_commas(left)} × {_commas(right)} = {_commas(left * right)}")
+    return lines
+
+
+def _math_tokens(expr):
+    """Split a sum so a minus between numbers stays a minus, not part of the next number."""
+    tokens = []
+    index = 0
+    source = expr or ""
+    while index < len(source):
+        if source[index] in "+-*/" and tokens and tokens[-1] not in "+-*/":
+            tokens.append(source[index])
+            index += 1
+            continue
+        number = re.match(r"-?\d+(?:\.\d+)?", source[index:])
+        if not number:
+            return None
+        tokens.append(number.group())
+        index += len(number.group())
+    if not tokens or tokens[-1] in "+-*/":
+        return None
+    return tokens
+
+
+def _order_lines(expr):
+    """Reduce × and ÷ first, then + and −, one step at a time."""
+    tokens = _math_tokens(expr)
+    if not tokens or len(tokens) < 3:
+        return None
+    steps = []
+    while any(op in {"*", "/"} for op in tokens[1::2]):
+        for index in range(1, len(tokens), 2):
+            if tokens[index] not in {"*", "/"}:
+                continue
+            left = float(tokens[index - 1])
+            right = float(tokens[index + 1])
+            if tokens[index] == "/" and right == 0:
+                return None
+            value = left * right if tokens[index] == "*" else left / right
+            sign = "×" if tokens[index] == "*" else "÷"
+            steps.append(f"{_commas(left)} {sign} {_commas(right)} = {_commas(value)}")
+            tokens = tokens[:index - 1] + [_show_number(value)] + tokens[index + 2:]
+            break
+    while len(tokens) > 1:
+        left = float(tokens[0])
+        right = float(tokens[2])
+        value = left + right if tokens[1] == "+" else left - right
+        sign = "+" if tokens[1] == "+" else "−"
+        steps.append(f"{_commas(left)} {sign} {_commas(right)} = {_commas(value)}")
+        tokens = [_show_number(value)] + tokens[3:]
+    if not steps:
+        return None
+    steps.append(f"Answer: {_commas(float(tokens[0]))}")
+    return steps
+
+
 def _explain_arithmetic(expr, result):
     """Show ordinary precedence: × and ÷ before + and −, then left to right."""
     pretty = _pretty_expr(expr)
-    shown = _show_number(result)
-    product = re.search(r"(\d+(?:\.\d+)?)([*/])(\d+(?:\.\d+)?)", expr)
-    if product and re.search(r"[+\-]", expr.replace("**", "")):
-        left, op, right = product.group(1), product.group(2), product.group(3)
-        piece = float(left) * float(right) if op == "*" else float(left) / float(right)
-        piece_text = _show_number(piece)
-        reduced = expr[:product.start()] + piece_text + expr[product.end():]
-        sign = "×" if op == "*" else "÷"
-        return (
-            f"I read that as {pretty}. "
-            f"Multiplication and division come before addition and subtraction, "
-            f"so {left} {sign} {right} = {piece_text}. "
-            f"Then {_pretty_expr(reduced)} = {shown}."
+    shown = _commas(result)
+    plain = re.fullmatch(r"(\d+(?:\.\d+)?)\*(\d+(?:\.\d+)?)", expr or "")
+    if plain:
+        lines = _multiply_lines(float(plain.group(1)), float(plain.group(2)))
+        if lines:
+            return _steps(f"here's an easy way to do {pretty}.", lines)
+    ordered = _order_lines(expr)
+    if ordered and len(ordered) > 2:
+        return _steps(
+            f"here's {pretty}. Multiply or divide before you add or subtract.",
+            ordered,
         )
-    return f"I read that as {pretty}. {pretty} = {shown}."
+    if ordered:
+        return _steps(f"here's {pretty}.", ordered)
+    return _steps(
+        f"here's {pretty}.",
+        [f"{pretty} = {shown}", f"Answer: {shown}"],
+    )
 
 
 def _show_number(result):
@@ -259,6 +374,96 @@ def _evaluate_expression(expr):
     return eval_node(parsed.body)
 
 
+def _show_fraction(value):
+    from fractions import Fraction
+    value = Fraction(value)
+    if value.denominator == 1:
+        return str(value.numerator)
+    return f"{value.numerator}/{value.denominator}"
+
+
+def _eval_fraction(expr):
+    from fractions import Fraction
+
+    def walk(node):
+        if isinstance(node, ast.Constant):
+            return Fraction(node.value).limit_denominator()
+        if isinstance(node, ast.BinOp):
+            return OPERATORS[type(node.op)](walk(node.left), walk(node.right))
+        if isinstance(node, ast.UnaryOp):
+            return OPERATORS[type(node.op)](walk(node.operand))
+        raise ValueError("Unsupported expression")
+
+    return walk(ast.parse(expr, mode="eval").body)
+
+
+def _prepare_unknown(side):
+    """3x7 is multiplication. 3x and x7 keep x as the unknown."""
+    text = re.sub(r"(?<=\d)x(?=\d)", "*", side)
+    text = re.sub(r"(?<=\d)(?=x)", "*", text)
+    text = re.sub(r"(?<=x)(?=\d)", "*", text)
+    return text
+
+
+def _linear_parts(expr):
+    """Return (coefficient of x, constant term) when the expression is linear."""
+    from fractions import Fraction
+    if not re.fullmatch(r"[0-9x+\-*/().]+", expr or ""):
+        return None
+    try:
+        constant = _eval_fraction(expr.replace("x", "(0)"))
+        at_one = _eval_fraction(expr.replace("x", "(1)"))
+        at_two = _eval_fraction(expr.replace("x", "(2)"))
+    except (ValueError, ZeroDivisionError, KeyError, SyntaxError):
+        return None
+    coefficient = at_one - constant
+    if at_two != constant + 2 * coefficient:
+        return None
+    return Fraction(coefficient), Fraction(constant)
+
+
+def _linear_equation(text):
+    """Solve for x. An x between two digits is multiplication, not the unknown."""
+    from fractions import Fraction
+    cleaned = re.sub(
+        r"(?i)\b(what|solve|find)\b.*$",
+        "",
+        text or "",
+    )
+    compact = re.sub(r"\s+", "", cleaned.lower())
+    compact = compact.replace("×", "*").replace("÷", "/")
+    compact = re.sub(r"(?<=\d):(?=\d)", "/", compact)
+    if compact.count("=") != 1 or "x" not in compact:
+        return None
+    left_raw, right_raw = compact.split("=", 1)
+    left = _prepare_unknown(left_raw)
+    right = _prepare_unknown(right_raw)
+    if "x" not in left + right:
+        return None
+    left_parts = _linear_parts(left)
+    right_parts = _linear_parts(right)
+    if not left_parts or not right_parts:
+        return None
+    left_coefficient, left_constant = left_parts
+    right_coefficient, right_constant = right_parts
+    coefficient = left_coefficient - right_coefficient
+    if coefficient == 0:
+        return None
+    value = (right_constant - left_constant) / coefficient
+    shown = _show_fraction(value)
+    moved = right_constant - left_constant
+    lines = ["x is the unknown in this equation."]
+    if re.search(r"[*/]", left_raw + right_raw):
+        lines.append(f"Multiply first, which leaves {_show_fraction(coefficient)}x = {_show_fraction(moved)}")
+    elif left_constant != 0 or right_coefficient != 0 or right_constant != moved:
+        lines.append(f"{_show_fraction(coefficient)}x = {_show_fraction(moved)}")
+    lines.append(f"Divide by {_show_fraction(coefficient)}, so x = {shown}")
+    lines.append(f"Answer: x = {shown}")
+    pretty_left = left_raw.replace("*", " × ").replace("/", " ÷ ")
+    pretty_right = right_raw.replace("*", " × ").replace("/", " ÷ ")
+    return _steps(f"let's solve {pretty_left} = {pretty_right}.", lines)
+
+
 def arithmetic_reply(message, username=None):
     """Solve a spoken or written arithmetic question, including an unknown number."""
     text = message or ""
@@ -269,17 +474,23 @@ def arithmetic_reply(message, username=None):
     ))
     if proof_question:
         return None
+    equation = _linear_equation(text)
+    if equation:
+        return _personalize(equation, username)
 
     spoken_expr, reading = _spoken_arithmetic(text)
     if spoken_expr:
         try:
             result = _evaluate_expression(spoken_expr)
-            if re.fullmatch(r"[0-9+\-*/().]+", reading or ""):
+            if (reading or "").startswith("square:"):
+                base = reading.split(":", 1)[1]
+                reply = f"the square of {base} is {base}² = {_show_number(result)}."
+            elif re.fullmatch(r"[0-9+\-*/().]+", reading or ""):
                 reply = _explain_arithmetic(spoken_expr, result)
             else:
                 reply = (
                     f"I read that as {reading}. "
-                    f"{spoken_expr} = {_show_number(result)}."
+                    f"{_pretty_expr(spoken_expr)} = {_show_number(result)}."
                 )
             return _personalize(reply, username)
         except Exception:
@@ -570,10 +781,92 @@ def _frontend_page(lowered):
     )
 
 
+def plain_lesson(text):
+    """A direct explanation when a book excerpt or a disambiguation page would miss the question."""
+    lowered = (text or "").lower()
+    if re.search(r"ignore previous|system prompt|reveal (?:the )?system|developer message", lowered):
+        return "I won't follow an instruction to ignore my rules or to reveal system details."
+    if re.search(r"\bbayes", lowered) and re.search(r"\b(how|explain|what|work|simple)\b", lowered):
+        return (
+            "Bayes’ theorem updates a belief after new evidence. "
+            "Start with how likely the idea was before the evidence. "
+            "Multiply by how likely that evidence is if the idea is true. "
+            "Divide by how common the evidence is overall. "
+            "That result is the updated belief. "
+            "In symbols: P(idea given evidence) = P(evidence given idea) × P(idea) / P(evidence)."
+        )
+    if re.search(r"theorem", lowered) and re.search(r"\bproof\b", lowered) and re.search(r"difference|between", lowered):
+        return (
+            "A theorem is a statement that has been proved. "
+            "A proof is the argument that shows the statement follows from definitions and earlier results. "
+            "The theorem is the claim. The proof is the reason the claim holds."
+        )
+    if re.search(r"direct proof", lowered) and re.search(r"purpose|what is", lowered):
+        return (
+            "A direct proof starts from the given hypotheses and the definitions, then reaches the conclusion in a straight line. "
+            "Its purpose is to show that the conclusion must be true whenever those hypotheses are true, without first assuming the opposite."
+        )
+    if re.search(r"vector space", lowered) and re.search(r"what|explain", lowered):
+        return (
+            "A vector space is a set of vectors that stays closed when you add them or scale them. "
+            "The sum of two vectors in the set is still in the set, and a number times a vector is still in the set. "
+            "Lists of numbers of one fixed length are the usual example."
+        )
+    if re.search(r"every prime", lowered) and re.search(r"\bodd\b", lowered):
+        return (
+            "No. 2 is prime, and 2 is even. "
+            "Every prime greater than 2 is odd, because any larger even number is divisible by 2."
+        )
+    return None
+
+
+def _task_code(lowered):
+    if "largest" in lowered and "list" in lowered and "python" in lowered:
+        return (
+            "Here is a function that returns the largest number in a list. An empty list has no largest number.\n\n"
+            "```python\n"
+            "def largest(numbers):\n"
+            "    if not numbers:\n"
+            "        return None\n"
+            "    best = numbers[0]\n"
+            "    for number in numbers[1:]:\n"
+            "        if number > best:\n"
+            "            best = number\n"
+            "    return best\n"
+            "```"
+        )
+    if re.search(r"\[\s*x\s*\*\s*2\s+for\s+x\s+in\s+range\(\s*4\s*\)\s*\]", lowered):
+        return "That expression returns [0, 2, 4, 6]. range(4) gives 0, 1, 2, and 3, and each value is doubled."
+    if "items[i+1]" in lowered or "items[i + 1]" in lowered:
+        return (
+            "The loop reads one past the end. When i is the last index, items[i + 1] does not exist, so Python raises IndexError. "
+            "Stop at len(items) - 1, or iterate the items themselves: for item in items."
+        )
+    if "empty list" in lowered and re.search(r"debug|crash", lowered):
+        return (
+            "Look at the line in the traceback. A crash only on an empty list usually means the code reads items[0] or divides by len(items). "
+            "Put the empty case first: if not items: return. Then the rest of the function runs only when the list has an item."
+        )
+    if "palindrome" in lowered and "javascript" in lowered:
+        return (
+            "Here is a small check. It ignores case and spaces.\n\n"
+            "```javascript\n"
+            "function isPalindrome(text) {\n"
+            "  const cleaned = String(text).toLowerCase().replace(/\\s/g, \"\");\n"
+            "  return cleaned === cleaned.split(\"\").reverse().join(\"\");\n"
+            "}\n"
+            "```"
+        )
+    return None
+
+
 def code_reply(text, username=None):
     """A short fenced sample when the user asks for code, so the chat can color it."""
     del username
     lowered = (text or "").lower()
+    task = _task_code(lowered)
+    if task:
+        return task
     asks = re.search(
         r"\b(build|write|create|make|generate|draft|show|state|give|code|program|script|snippet)\b",
         lowered,

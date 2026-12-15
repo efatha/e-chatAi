@@ -600,6 +600,34 @@ body{
   width: min(920px, calc(100% - 62px));
   max-width: min(920px, calc(100% - 62px));
 }
+.chat-body .message .message-text:has(.math-card) {
+  background: transparent;
+  padding: 0;
+  width: min(440px, calc(100% - 62px));
+  max-width: min(440px, calc(100% - 62px));
+  box-shadow: none;
+}
+.math-card {
+  background: #fffaf4;
+  color: #24312f;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(57, 125, 146, 0.16);
+  box-shadow: 0 10px 24px rgba(36, 49, 47, 0.12);
+}
+.math-line {
+  margin: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(57, 125, 146, 0.12);
+  line-height: 1.45;
+}
+.math-answer {
+  margin: 0;
+  padding: 12px 16px;
+  background: #2c6578;
+  color: #fff8f2;
+  font-weight: 700;
+}
 .team-flag {
   width: 18px;
   height: 18px;
@@ -2090,6 +2118,10 @@ form.is-recording #message-input {
     width: min(920px, calc(100% - 62px));
     max-width: min(920px, calc(100% - 62px));
   }
+  .chat-body .message .message-text:has(.math-card){
+    width: min(440px, calc(100% - 62px));
+    max-width: min(440px, calc(100% - 62px));
+  }
   .chat-body .message .message-text.bible-bubble{
     max-width: min(520px, calc(100% - 62px));
   }
@@ -2234,6 +2266,10 @@ form.is-recording #message-input {
  .chat-body .message .message-text:has(.code-card){
   width: calc(100% - 54px);
   max-width: calc(100% - 54px);
+ }
+ .chat-body .message .message-text:has(.math-card){
+  width: calc(100% - 54px);
+  max-width: min(440px, calc(100% - 54px));
  }
  .chat-body .user-message .message-text{
   max-width: 82%;

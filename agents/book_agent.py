@@ -954,6 +954,8 @@ def _proof_habit(text):
 def _induction_habit(lowered):
     if "induction" not in lowered:
         return None
+    if re.search(r"\b(passage|book|which local|quote|supports)\b", lowered):
+        return None
 
     normalized = re.sub(r"\s+", "", lowered).replace("…", "...")
     sum_formula = re.search(

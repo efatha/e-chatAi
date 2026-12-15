@@ -8,6 +8,7 @@ from agents.independent_agent import (
     IndependentAgent,
     arithmetic_reply,
     code_reply,
+    plain_lesson,
     uncertain_subject,
 )
 from agents.bible_agent import bible_reply
@@ -522,7 +523,24 @@ def answer_question(
             if isinstance(scripture, dict) and scripture.get("card"):
                 result["bible"] = scripture["card"]
             return result
-    if text and not has_file and image_question(text) and (previous_image or previous_reply):
+    if text and not has_file:
+        lesson = plain_lesson(text)
+        if lesson:
+            return {
+                "response": _with_name(lesson, username),
+                "source": "reasoning",
+                "provider": "local-rules",
+            }
+    bare_image = bool(re.fullmatch(r"(?:please\s+)?explain it[.!?]*", (text or "").strip(), flags=re.IGNORECASE))
+    last_reply = ""
+    for item in reversed(conversation or []):
+        if isinstance(item, dict) and item.get("role") in (None, "assistant"):
+            last_reply = str(item.get("content") or "")
+            break
+    image_follow = image_question(text) and (previous_image or previous_reply)
+    if bare_image and not re.search(r"\b(image|picture|photo)\b", last_reply, re.I):
+        image_follow = False
+    if text and not has_file and image_follow:
         return {
             "response": _with_name(
                 explain_saved_image(text, previous_image, previous_reply),
