@@ -2,6 +2,7 @@
 
 import ast
 import operator
+import random
 import re
 
 OPERATORS = {
@@ -313,14 +314,277 @@ def arithmetic_reply(message, username=None):
     return None
 
 
+def _page_kind(lowered):
+    if re.search(r"\b(log\s*in|login|sign\s*in)\b", lowered):
+        return "login"
+    if re.search(r"\b(cart|shop|store|commerce|product)\b", lowered):
+        return "shop"
+    if re.search(r"\b(dashboard|student)\b", lowered):
+        return "dashboard"
+    if re.search(r"\bportfolio\b", lowered):
+        return "portfolio"
+    if re.search(r"\blanding\b", lowered):
+        return "landing"
+    if re.search(r"\bform\b", lowered):
+        return "form"
+    if re.search(r"\b(page|website|frontend|front-end|web\s*app|app)\b", lowered):
+        return "site"
+    return None
+
+
+def _shell(title, body):
+    return (
+        "<!DOCTYPE html>\n"
+        "<html lang=\"en\">\n"
+        "<head>\n"
+        "  <meta charset=\"utf-8\">\n"
+        "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        f"  <title>{title}</title>\n"
+        "  <link rel=\"stylesheet\" href=\"styles.css\">\n"
+        "</head>\n"
+        "<body>\n"
+        f"{body}\n"
+        "  <script src=\"script.js\"></script>\n"
+        "</body>\n"
+        "</html>"
+    )
+
+
+def _frontend_page(lowered):
+    """A small HTML, CSS, and JavaScript page that matches the request."""
+    kind = _page_kind(lowered) or "site"
+    ink, paper, accent, deep = random.choice((
+        ("#1c2b30", "#f4f7f8", "#397d92", "#2c6578"),
+        ("#241c16", "#fbf6ef", "#c46b3a", "#8a3e22"),
+        ("#1a2230", "#f3f6fb", "#3d6cb5", "#1e3f73"),
+        ("#1c2420", "#f2f7f3", "#2f8f62", "#1d5c40"),
+        ("#241826", "#fbf4f8", "#a33d78", "#6d2450"),
+    ))
+    side = random.choice(("center", "split"))
+    align = "place-items: center;" if side == "center" else "place-items: stretch;"
+    frame = (
+        "body {\n"
+        "  margin: 0;\n"
+        "  min-height: 100vh;\n"
+        "  display: grid;\n"
+        f"  {align}\n"
+        "  font-family: Georgia, sans-serif;\n"
+        f"  background: {paper};\n"
+        f"  color: {ink};\n"
+        "}\n"
+        "main { padding: 28px; }\n"
+        "button, input, select { font: inherit; }\n"
+        f"button {{ background: {accent}; color: #fff; border: 0; border-radius: 8px; padding: 10px 14px; }}\n"
+    )
+    if kind == "login":
+        title = "Login"
+        html = _shell(title, (
+            "  <main class=\"card\">\n"
+            "    <h1>Welcome back</h1>\n"
+            "    <form id=\"login\">\n"
+            "      <label for=\"email\">Email</label>\n"
+            "      <input id=\"email\" name=\"email\" type=\"email\" autocomplete=\"username\" required>\n"
+            "      <label for=\"password\">Password</label>\n"
+            "      <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>\n"
+            "      <button type=\"submit\">Log in</button>\n"
+            "      <p id=\"message\" role=\"status\"></p>\n"
+            "    </form>\n"
+            "  </main>"
+        ))
+        css = frame + (
+            f".card {{ width: min(380px, calc(100% - 32px)); background: #fff; border-top: 8px solid {deep}; padding: 24px; }}\n"
+            "label, input, button, p { display: block; width: 100%; }\n"
+            "input { margin: 6px 0 12px; padding: 10px; box-sizing: border-box; }\n"
+        )
+        javascript = (
+            "const form = document.querySelector(\"#login\");\n"
+            "const message = document.querySelector(\"#message\");\n"
+            "form.addEventListener(\"submit\", (event) => {\n"
+            "  event.preventDefault();\n"
+            "  const data = new FormData(form);\n"
+            "  const email = String(data.get(\"email\") || \"\").trim();\n"
+            "  const password = String(data.get(\"password\") || \"\");\n"
+            "  message.textContent = email && password.length >= 8\n"
+            "    ? \"The form is filled in. This page does not sign anyone in.\"\n"
+            "    : \"Enter an email and a password of at least 8 characters.\";\n"
+            "});\n"
+        )
+        intro = "Here is a login page in index.html, styles.css, and script.js."
+    elif kind == "form":
+        html = _shell("Contact", (
+            "  <main>\n"
+            "    <h1>Send a note</h1>\n"
+            "    <form id=\"note\">\n"
+            "      <label for=\"name\">Name</label>\n"
+            "      <input id=\"name\" name=\"name\" required>\n"
+            "      <label for=\"email\">Email</label>\n"
+            "      <input id=\"email\" name=\"email\" type=\"email\" required>\n"
+            "      <label for=\"note\">Message</label>\n"
+            "      <textarea id=\"note-text\" name=\"note\" required></textarea>\n"
+            "      <button type=\"submit\">Send</button>\n"
+            "      <p id=\"message\" role=\"status\"></p>\n"
+            "    </form>\n"
+            "  </main>"
+        ))
+        css = frame + "form { display: grid; gap: 8px; max-width: 460px; }\ntextarea, input { padding: 10px; }\n"
+        javascript = (
+            "document.querySelector(\"#note\").addEventListener(\"submit\", (event) => {\n"
+            "  event.preventDefault();\n"
+            "  const data = new FormData(event.currentTarget);\n"
+            "  document.querySelector(\"#message\").textContent =\n"
+            "    `Saved on this page only: ${data.get(\"name\")}. Nothing was sent to a server.`;\n"
+            "});\n"
+        )
+        intro = "Here is a form page in index.html, styles.css, and script.js."
+    elif kind == "shop":
+        html = _shell("Shop", (
+            "  <main>\n"
+            "    <h1>Saturday market</h1>\n"
+            "    <ul id=\"goods\"></ul>\n"
+            "    <p>Total <strong id=\"total\">$0</strong></p>\n"
+            "  </main>"
+        ))
+        css = frame + "li { display: flex; justify-content: space-between; gap: 12px; margin: 8px 0; }\n"
+        javascript = (
+            "const goods = [\n"
+            "  { name: \"Notebook\", price: 4 },\n"
+            "  { name: \"Mug\", price: 7 },\n"
+            "  { name: \"Pen set\", price: 3 }\n"
+            "];\n"
+            "const cart = {};\n"
+            "const list = document.querySelector(\"#goods\");\n"
+            "const total = document.querySelector(\"#total\");\n"
+            "const draw = () => {\n"
+            "  const sum = goods.reduce((all, item) => all + item.price * (cart[item.name] || 0), 0);\n"
+            "  total.textContent = `$${sum}`;\n"
+            "};\n"
+            "goods.forEach((item) => {\n"
+            "  const row = document.createElement(\"li\");\n"
+            "  row.innerHTML = `<span>${item.name} — $${item.price}</span>`;\n"
+            "  const button = document.createElement(\"button\");\n"
+            "  button.type = \"button\";\n"
+            "  button.textContent = \"Add\";\n"
+            "  button.addEventListener(\"click\", () => {\n"
+            "    cart[item.name] = (cart[item.name] || 0) + 1;\n"
+            "    draw();\n"
+            "  });\n"
+            "  row.append(button);\n"
+            "  list.append(row);\n"
+            "});\n"
+        )
+        intro = "Here is a small shop page. The total is calculated in the browser. Nothing is charged."
+    elif kind == "dashboard":
+        html = _shell("Students", (
+            "  <main>\n"
+            "    <h1>Students</h1>\n"
+            "    <form id=\"student\">\n"
+            "      <input id=\"person\" name=\"person\" placeholder=\"Name\" required>\n"
+            "      <input id=\"course\" name=\"course\" placeholder=\"Course\" required>\n"
+            "      <button type=\"submit\">Add</button>\n"
+            "    </form>\n"
+            "    <ul id=\"rows\"></ul>\n"
+            "  </main>"
+        ))
+        css = frame + "li { display: flex; gap: 8px; align-items: center; margin: 8px 0; }\n"
+        javascript = (
+            "const rows = [];\n"
+            "const list = document.querySelector(\"#rows\");\n"
+            "const paint = () => {\n"
+            "  list.innerHTML = \"\";\n"
+            "  rows.forEach((row, index) => {\n"
+            "    const item = document.createElement(\"li\");\n"
+            "    item.textContent = `${row.person} — ${row.course}`;\n"
+            "    const edit = document.createElement(\"button\");\n"
+            "    edit.type = \"button\";\n"
+            "    edit.textContent = \"Edit\";\n"
+            "    edit.addEventListener(\"click\", () => {\n"
+            "      const next = prompt(\"Course\", row.course);\n"
+            "      if (next) row.course = next;\n"
+            "      paint();\n"
+            "    });\n"
+            "    const remove = document.createElement(\"button\");\n"
+            "    remove.type = \"button\";\n"
+            "    remove.textContent = \"Delete\";\n"
+            "    remove.addEventListener(\"click\", () => {\n"
+            "      rows.splice(index, 1);\n"
+            "      paint();\n"
+            "    });\n"
+            "    item.append(edit, remove);\n"
+            "    list.append(item);\n"
+            "  });\n"
+            "};\n"
+            "document.querySelector(\"#student\").addEventListener(\"submit\", (event) => {\n"
+            "  event.preventDefault();\n"
+            "  const data = new FormData(event.currentTarget);\n"
+            "  rows.push({ person: data.get(\"person\"), course: data.get(\"course\") });\n"
+            "  event.currentTarget.reset();\n"
+            "  paint();\n"
+            "});\n"
+        )
+        intro = "Here is a student list that adds, edits, and deletes rows in the browser. It is not saved on a server."
+    elif kind == "portfolio":
+        html = _shell("Portfolio", (
+            "  <main>\n"
+            "    <h1>Your name</h1>\n"
+            "    <p>I design small websites.</p>\n"
+            "    <ul>\n"
+            "      <li>Market day — a shop total</li>\n"
+            "      <li>Field notes — a contact form</li>\n"
+            "      <li>Class list — a student board</li>\n"
+            "    </ul>\n"
+            "  </main>"
+        ))
+        css = frame + f"h1 {{ color: {deep}; }}\nli {{ margin: 8px 0; }}\n"
+        javascript = (
+            "document.querySelectorAll(\"li\").forEach((item) => {\n"
+            "  item.addEventListener(\"click\", () => {\n"
+            "    item.style.color = item.style.color ? \"\" : \"inherit\";\n"
+            "  });\n"
+            "});\n"
+        )
+        intro = "Here is a personal portfolio in index.html, styles.css, and script.js."
+    else:
+        heading = "A quiet landing" if kind == "landing" else "A new page"
+        html = _shell("Page", (
+            "  <main>\n"
+            f"    <h1 id=\"title\">{heading}</h1>\n"
+            "    <p id=\"copy\">Built as three separate files.</p>\n"
+            "    <button type=\"button\" id=\"more\">Read more</button>\n"
+            "  </main>"
+        ))
+        css = frame + f"main {{ max-width: 640px; }} h1 {{ color: {deep}; }}\n"
+        javascript = (
+            "document.querySelector(\"#more\").addEventListener(\"click\", () => {\n"
+            "  document.querySelector(\"#copy\").textContent =\n"
+            "    \"HTML holds the words, CSS sets the color, and this script changed the sentence.\";\n"
+            "});\n"
+        )
+        intro = "Here is a page in index.html, styles.css, and script.js."
+    return (
+        f"{intro} The colors change each time you ask.\n\n"
+        "HTML holds the content, CSS changes how it looks, and JavaScript reacts to the button or the form. "
+        "That split is the one taught in "
+        "[MDN Learn web development](https://developer.mozilla.org/en-US/docs/Learn_web_development) and "
+        "[freeCodeCamp](https://www.freecodecamp.org/learn/).\n\n"
+        f"```html\n{html}\n```\n\n```css\n{css}\n```\n\n```javascript\n{javascript}\n```"
+    )
+
+
 def code_reply(text, username=None):
     """A short fenced sample when the user asks for code, so the chat can color it."""
     del username
     lowered = (text or "").lower()
     asks = re.search(
-        r"\b(write|create|make|generate|draft|show|state|give|code|program|script|snippet)\b",
+        r"\b(build|write|create|make|generate|draft|show|state|give|code|program|script|snippet)\b",
         lowered,
     )
+    web_page = re.search(r"\b(page|frontend|front-end|website|web\s*page)\b", lowered)
+    languages = {
+        name for name in ("html", "css", "javascript")
+        if re.search(rf"\b{name}\b", lowered)
+    }
+    if asks and (_page_kind(lowered) or len(languages) >= 2):
+        return _frontend_page(lowered)
     language_named = re.search(
         r"\b(html|css|javascript|java|python|c\+\+|c)\b",
         lowered,

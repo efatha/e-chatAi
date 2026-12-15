@@ -1130,26 +1130,41 @@ const paintHtml = (body) => {
   return src;
 };
 
-const paintCode = (body) => {
+const paintCode = (body, language) => {
   let src = escapeHtml(body);
-  src = src.replace(/(#[^\n]*|\/\/[^\n]*)/g, '<span class="tok-c">$1</span>');
-  src = src.replace(/(&quot;[^&]*&quot;|"[^"\n]*"|'[^'\n]*')/g, '<span class="tok-str">$1</span>');
+  const held = [];
+  const hold = (match) => {
+    held.push(match);
+    return `\u0000${held.length - 1}\u0000`;
+  };
+  if (language === "css") {
+    src = src.replace(/\/\*[\s\S]*?\*\//g, hold);
+    src = src.replace(/#[0-9a-fA-F]{3,8}\b/g, hold);
+  } else {
+    src = src.replace(/(&quot;[^&]*&quot;|"[^"\n]*"|'[^'\n]*')/g, hold);
+    src = src.replace(/\/\/[^\n]*/g, hold);
+  }
   src = src.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>');
-  src = src.replace(
-    /\b(def|class|return|if|else|for|while|import|from|public|static|void|new|function|const|let|var|print)\b/g,
-    '<span class="tok-key">$1</span>'
-  );
-  src = src.replace(/\b([A-Za-z_][\w]*)(?=\s*\()/g, '<span class="tok-fn">$1</span>');
-  return src;
+  if (language === "css") {
+    src = src.replace(/(^|[{;])\s*([a-zA-Z-]+)(\s*:)/g, '$1<span class="tok-attr">$2</span><span class="tok-punct">$3</span>');
+  } else {
+    src = src.replace(/\b(def|class|return|if|else|for|while|import|from|public|static|void|new|function|const|let|var|print)\b/g, '<span class="tok-key">$1</span>');
+    src = src.replace(/\b([A-Za-z_][\w]*)(?=\s*\()/g, '<span class="tok-fn">$1</span>');
+  }
+  return src.replace(/\u0000(\d+)\u0000/g, (_full, index) => {
+    const text = held[Number(index)];
+    const kind = language === "css" && text.startsWith("#") ? "tok-num" : (text.startsWith("/") ? "tok-c" : "tok-str");
+    return `<span class="${kind}">${text}</span>`;
+  });
 };
 
 const highlightCode = (code, language) => {
   const lang = (language || "").toLowerCase();
-  const htmlLike = lang === "html" || /<\s*\/?[a-z!]/i.test(code);
+  const htmlLike = lang === "html" || (lang !== "css" && lang !== "javascript" && /<\s*\/?[a-z!]/i.test(code));
   const lines = String(code).replace(/\n$/, "").split("\n");
   return lines.map((line, index) => {
     const { guides, body } = indentGuides(line);
-    const painted = htmlLike ? paintHtml(body) : paintCode(body);
+    const painted = htmlLike ? paintHtml(body) : paintCode(body, lang);
     const number = String(index + 1);
     return `<div class="code-line"><span class="ln">${number}</span><span class="code-text">${guides}${painted}</span></div>`;
   }).join("");

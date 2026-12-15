@@ -594,9 +594,11 @@ body{
   border-radius: 12px 12px 2px 12px; /* Creates a chat bubble effect */
 
 }
-.message-text:has(.code-card) {
+.chat-body .message .message-text:has(.code-card) {
   background: transparent;
   padding: 0;
+  width: min(920px, calc(100% - 62px));
+  max-width: min(920px, calc(100% - 62px));
 }
 .team-flag {
   width: 18px;
@@ -1450,6 +1452,8 @@ body{
   border-radius: 8px;
   border: 1px solid #3c3c3c;
   margin-top: 4px;
+  max-width: 100%;
+  overflow: hidden;
 }
 .code-bar {
   display: flex;
@@ -1481,8 +1485,10 @@ body{
 .code-copy.copied { color: #89d185; border-color: #89d185; }
 .code-lines {
   overflow-x: auto;
+  max-width: 100%;
   padding: 6px 0 10px;
   background: #1e1e1e;
+  scrollbar-width: thin;
 }
 .code-line {
   display: flex;
@@ -2080,6 +2086,10 @@ form.is-recording #message-input {
   .chat-body .message .message-text{
     max-width: 56%;
   }
+  .chat-body .message .message-text:has(.code-card){
+    width: min(920px, calc(100% - 62px));
+    max-width: min(920px, calc(100% - 62px));
+  }
   .chat-body .message .message-text.bible-bubble{
     max-width: min(520px, calc(100% - 62px));
   }
@@ -2220,6 +2230,10 @@ form.is-recording #message-input {
  .chat-body .message .message-text{
   max-width: calc(100% - 54px);
   overflow-wrap: break-word;
+ }
+ .chat-body .message .message-text:has(.code-card){
+  width: calc(100% - 54px);
+  max-width: calc(100% - 54px);
  }
  .chat-body .user-message .message-text{
   max-width: 82%;
