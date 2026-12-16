@@ -2378,6 +2378,33 @@ def _described_definition(modifier, noun):
     return "\n\n".join(part for part in parts if part)
 
 
+def _closed_article(subject):
+    """'smart phone' and 'smart-phone' are the smartphone article, not raw wiki markup."""
+    words = re.findall(r"[A-Za-z0-9']+", subject or "")
+    if len(words) < 2 and "-" not in (subject or ""):
+        return ""
+    forms = []
+    if len(words) >= 2:
+        forms.append("".join(words))
+        forms.append("-".join(words))
+    if "-" in (subject or ""):
+        forms.append(subject.replace("-", ""))
+        forms.append(subject.replace("-", " "))
+    seen = set()
+    for form in forms:
+        key = form.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        page = _wiki_page(form)
+        if not page:
+            continue
+        title, extract = page
+        if _plain_title(title) == _plain_title(form):
+            return f"- {_trim(extract, 700)}"
+    return ""
+
+
 def _plain_title(value):
     return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
 
@@ -2413,7 +2440,7 @@ def _compound_article(phrase):
         words = [word for word in re.findall(r"[A-Za-z0-9']+", phrase.lower()) if word not in {"a", "an", "the"}]
         title_words = set(re.findall(r"[A-Za-z0-9']+", title.lower()))
         if _plain_title(title) == _plain_title(phrase) or all(word in title_words for word in words):
-            return extract
+            return f"- {_trim(extract, 700)}"
     gloss = _wiktionary_phrase(phrase)
     if gloss:
         return gloss
@@ -2453,10 +2480,13 @@ def wikipedia_definition(term, question=""):
         return None
     if subject.lower() in {"ai", "a.i.", "a.i"}:
         subject = "Artificial intelligence"
+    closed = _closed_article(subject)
+    if closed:
+        return closed
     if "-" in subject and " " not in subject:
         joined = _wiki_page(subject) or _wiki_page(subject.replace("-", " ")) or _wiki_page(subject.replace("-", ""))
         if joined and not _is_disambiguation(joined[1]):
-            return joined[1]
+            return f"- {_trim(joined[1], 700)}"
     direct = _resolved_summary(subject)
     if not direct:
         head = re.sub(
@@ -2717,7 +2747,12 @@ def article_image(term):
             if fixed and _one_edit(subject, fixed):
                 name = fixed
     else:
-        payload = None
+        payload = _summary_payload(subject)
+        closed = re.sub(r"[\s-]+", "", subject)
+        closed_page = _summary_payload(closed) if closed.lower() != subject.lower() else None
+        if closed_page and _plain_title((closed_page.get("title") or "")) == _plain_title(closed):
+            payload = closed_page
+            name = closed_page.get("title") or closed
     shown = (payload or {}).get("title") or name[:1].upper() + name[1:]
     word = re.escape(name)
     photos = _fresh_commons_images(name, limit=8, width=1280)
@@ -6701,7 +6736,7 @@ def _country_phrases(country):
     return phrases
 
 
-def _wiki_page(title):
+def _wiki_wikitext(title):
     try:
         response = requests.get(
             "https://en.wikipedia.org/w/api.php",
@@ -6734,7 +6769,7 @@ def _wiki_cities(country):
         break
     if not chosen:
         return None
-    title, text = _wiki_page(chosen)
+    title, text = _wiki_wikitext(chosen)
     if not text:
         return None
     section = re.search(

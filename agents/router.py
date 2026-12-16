@@ -1164,27 +1164,29 @@ def _definition_from_local_or_wikipedia(text, independent, username):
         "source": "knowledge",
         "provider": "wikipedia",
     }
-    pair = composed_words(text)
-    if pair:
-        phrase = f"{pair[0]} {pair[1]}"
-        photos = google_images(phrase, 3)
-        if photos:
-            result["commons"] = photos
-    else:
-        photo = article_image(found["term"]) or (
-            wikidata_image(found["term"])
-            or commons_image(found["term"])
-            or commons_image(found["term"].replace("-", " "))
-        )
-        label = " ".join(
-            str(photo.get(key) or "") for key in ("title", "page", "thumbnail", "src")
-        ).lower() if isinstance(photo, dict) else ""
-        title = str((photo or {}).get("title") or "") if isinstance(photo, dict) else ""
-        head = re.split(r"[\s(:]", title)[0]
-        term_word = re.escape(found["term"])
-        same_topic = bool(head) and (head.lower() == found["term"].lower() or _one_edit(found["term"], head))
-        if photo and ".svg" not in label and (same_topic or re.search(rf"\b{term_word}\b", label, re.I)):
-            result["commons"] = photo
+    photo = article_image(found["term"])
+    if photo:
+        result["commons"] = photo
+        return result
+    photo = (
+        wikidata_image(found["term"])
+        or commons_image(found["term"])
+        or commons_image(found["term"].replace("-", " "))
+    )
+    label = " ".join(
+        str(photo.get(key) or "") for key in ("title", "page", "thumbnail", "src")
+    ).lower() if isinstance(photo, dict) else ""
+    title = str((photo or {}).get("title") or "") if isinstance(photo, dict) else ""
+    head = re.split(r"[\s(:]", title)[0]
+    asked = re.sub(r"[\s-]+", "", found["term"].lower())
+    same_topic = bool(head) and (
+        head.lower() == found["term"].lower()
+        or re.sub(r"[\s-]+", "", head.lower()) == asked
+        or _one_edit(found["term"], head)
+    )
+    term_word = re.escape(found["term"])
+    if photo and ".svg" not in label and (same_topic or re.search(rf"\b{term_word}\b", label, re.I)):
+        result["commons"] = photo
     return result
 
 
