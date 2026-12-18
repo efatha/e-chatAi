@@ -509,7 +509,7 @@ def answer_question(
     continued = _reuse_subject(text, _remembered_focus(text, focus, conversation), conversation)
     if continued:
         text = continued
-    if has_file:
+    if has_file and not picture_request(text):
         seen = interpret_image(file, text)
         if isinstance(seen, dict) and seen.get("response"):
             body = seen["response"]

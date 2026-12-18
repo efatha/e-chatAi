@@ -315,8 +315,6 @@ def _person_outfit(image, box):
             red, green, blue = pixel
             if _is_skin(pixel):
                 continue
-            if green > red + 18 and green > blue + 10 and green > 70:
-                continue
             sampled += 1
             level = (red + green + blue) / 3
             spread = max(pixel) - min(pixel)
@@ -333,8 +331,8 @@ def _person_outfit(image, box):
     colors = [name for name in ranked if counts[name] >= max(2, sampled * 0.08)][:3]
     listed = " and ".join(colors[:2]) if len(colors) > 1 else (colors[0] if colors else "")
     bright_total = sum(counts.values())
-    if bright_total >= sampled * 0.3 and listed:
-        return f"a {listed} shirt"
+    if colors and counts[colors[0]] >= sampled * 0.22 and listed:
+        return f"a {colors[0]} shirt"
     if dark >= sampled * 0.5 and colors and bright_total < sampled * 0.28:
         return f"a black suit with a sash of {', '.join(colors[:3])}"
     if dark >= sampled * 0.5:

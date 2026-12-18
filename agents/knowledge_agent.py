@@ -137,13 +137,87 @@ PICTURE_RE = re.compile(
 )
 
 
+_ASK_COLORS = (
+    "black", "white", "red", "blue", "green", "yellow", "orange", "purple",
+    "brown", "grey", "gray", "pink", "gold", "silver",
+)
+_COLOR_SHOW_RE = re.compile(
+    r"^(?:please\s+)?(?:show|give|find|display|get)(?:\s+me)?(?:\s+a|\s+an|\s+the)\s+"
+    r"(?:" + "|".join(_ASK_COLORS) + r")\s+\S.+$",
+    re.IGNORECASE,
+)
+
+
 def picture_request(message):
-    """Return the topic when the user asks to see a picture."""
-    match = PICTURE_RE.match((message or "").strip())
+    """Return the topic when the user asks to see a picture, including 'show me the black snake'."""
+    text = (message or "").strip()
+    match = PICTURE_RE.match(text)
+    if not match and _COLOR_SHOW_RE.match(text):
+        match = re.match(
+            r"^(?:please\s+)?(?:show|give|find|display|get)(?:\s+me)?(?:\s+a|\s+an|\s+the)\s+(.+?)\s*[?.!]*$",
+            text,
+            re.IGNORECASE,
+        )
     if not match:
         return None
     term = _clean_term(match.group(1))
     return term if _usable_term(term) else None
+
+
+def _requested_color(term):
+    words = (term or "").lower().split()
+    if len(words) > 1 and words[0] in _ASK_COLORS:
+        return words[0]
+    return ""
+
+
+def _pixel_is_color(pixel, color):
+    red, green, blue = pixel[:3]
+    level = (red + green + blue) / 3
+    spread = max(pixel[:3]) - min(pixel[:3])
+    if color == "black":
+        return level < 55 and spread < 40
+    if color in {"white", "silver"}:
+        return level > 190 and spread < 45
+    if color in {"gray", "grey"}:
+        return 70 < level < 180 and spread < 28
+    if color == "red":
+        return red > green + 28 and red > blue + 28 and red > 90
+    if color == "green":
+        return green > red + 12 and green > blue and green > 60
+    if color == "blue":
+        return blue > red + 12 and blue > green - 8 and blue > 60
+    if color == "yellow":
+        return red > 160 and green > 140 and blue < 110
+    if color in {"orange", "gold"}:
+        return red > 150 and 50 < green < 180 and blue < 100 and red > green
+    if color == "brown":
+        return red > green > blue and red < 190 and level < 150
+    if color == "pink":
+        return red > 170 and green > 90 and blue > 90 and red > blue
+    if color == "purple":
+        return red > 70 and blue > 70 and green + 15 < min(red, blue)
+    return False
+
+
+def _photo_has_color(url, color):
+    """True when a real share of the picture is the requested color."""
+    if not url or not color:
+        return False
+    try:
+        from io import BytesIO
+        from PIL import Image
+        response = requests.get(url, headers={"User-Agent": WIKI_USER_AGENT}, timeout=12)
+        response.raise_for_status()
+        image = Image.open(BytesIO(response.content)).convert("RGB")
+        image.thumbnail((40, 40))
+        pixels = list(image.getdata())
+    except (requests.RequestException, OSError, ValueError):
+        return False
+    if not pixels:
+        return False
+    share = sum(1 for pixel in pixels if _pixel_is_color(pixel, color)) / len(pixels)
+    return share >= (0.18 if color == "black" else 0.08)
 
 
 def commons_image(term):
@@ -2962,7 +3036,26 @@ def article_image(term):
             continue
         starts = 0 if re.match(rf"(?i)^{word}\b", title) else 1
         ranked.append((starts, len(title), photo))
-    if not ranked and usable:
+    color = _requested_color(subject)
+    if color:
+        noun = subject.lower().split()[-1]
+        def score(photo):
+            plain = (photo.get("title") or "").lower().replace("_", " ").replace("-", " ")
+            if noun not in plain:
+                return 0
+            if re.search(rf"\b{re.escape(color)}\b.{{0,8}}\b{re.escape(noun)}\b", plain):
+                return 3
+            if color in plain and _photo_has_color(photo.get("thumbnail") or "", color):
+                return 2
+            return 0
+        pool = ranked and [item[2] for item in ranked] or usable
+        picked = max(pool, key=score, default=None) if pool else None
+        if picked and score(picked):
+            picked["thumbnail"] = _sharp_url(picked.get("thumbnail") or "")
+            picked["title"] = shown
+            return picked
+        ranked = []
+    elif not ranked and usable:
         ranked = [(1, len((usable[0].get("title") or "")), usable[0])]
     if ranked:
         photo = sorted(ranked, key=lambda item: (item[0], item[1]))[0][2]
@@ -2972,6 +3065,8 @@ def article_image(term):
     original = ((payload or {}).get("originalimage") or {}).get("source") or ""
     wide = _wide_commons(original) or _sharp_url(((payload or {}).get("thumbnail") or {}).get("source") or "")
     if not wide or ".svg" in wide.lower() or (payload or {}).get("type") == "disambiguation":
+        return None
+    if color and color not in (shown or "").lower() and not _photo_has_color(wide, color):
         return None
     return {
         "thumbnail": wide,
