@@ -46,18 +46,32 @@ def _remembered_facts(username, message):
 def _index_books():
     book_agent().refresh()
 
-threading.Thread(target=_index_books, daemon=True).start()
+_books_started = False
+_books_lock = threading.Lock()
+
+
+def _start_books():
+    """Index local books after the site is already answering, so wake stays light."""
+    global _books_started
+    with _books_lock:
+        if _books_started:
+            return
+        _books_started = True
+    threading.Thread(target=_index_books, daemon=True).start()
 
 app = Flask(__name__)
 
 # FRONTEND ROUTES
 def _local_secret_key():
     secret_file = Path(".flask-secret")
-    if secret_file.exists():
-        return secret_file.read_text(encoding="utf-8").strip()
-    value = secrets.token_hex(32)
-    secret_file.write_text(value, encoding="utf-8")
-    return value
+    try:
+        if secret_file.exists():
+            return secret_file.read_text(encoding="utf-8").strip()
+        value = secrets.token_hex(32)
+        secret_file.write_text(value, encoding="utf-8")
+        return value
+    except OSError:
+        return secrets.token_hex(32)
 
 
 app.secret_key = os.environ.get("FLASK_SECRET_KEY") or _local_secret_key()
@@ -71,6 +85,11 @@ def _conversation_id(requested=None):
     if "conversation_id" not in session:
         session["conversation_id"] = uuid4().hex
     return session["conversation_id"]
+
+@app.before_request
+def _wake():
+    _start_books()
+
 
 @app.route('/get-username', methods=['POST'])
 def get_username():
