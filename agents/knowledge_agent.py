@@ -1622,7 +1622,7 @@ def _commons_file(filename, width=1280):
                 "format": "json",
                 "titles": title,
                 "prop": "imageinfo",
-                "iiprop": "url|mime|extmetadata",
+                "iiprop": "url|mime",
                 "iiurlwidth": width,
             },
             headers={"User-Agent": WIKI_USER_AGENT},
@@ -1640,18 +1640,13 @@ def _commons_file(filename, width=1280):
             + f"?width={width}"
         )
         slug = title.replace(" ", "_")
-        meta = info.get("extmetadata") or {}
-        creator = _meta_text(meta, "Artist") or "Wikimedia Commons"
-        if "permission field" in creator.lower() or "ticket" in creator.lower():
-            creator = "Wikimedia Commons"
         return {
             "thumbnail": thumb,
             "page": "https://commons.wikimedia.org/wiki/" + requests.utils.quote(slug),
             "title": filename,
-            "description": _meta_text(meta, "ImageDescription"),
-            "creator": creator,
-            "license": _meta_text(meta, "LicenseShortName") or "See the Commons page",
-            "license_url": _meta_text(meta, "LicenseUrl"),
+            "creator": "Wikimedia Commons",
+            "license": "See the Commons page",
+            "license_url": "",
         }
     return None
 
@@ -3104,15 +3099,9 @@ _IMAGE_TOPICS = {
 
 
 def _image_topic(term):
-    """The article the definition is about, so a short word is not searched as a name."""
+    """A known short name, with no extra network call."""
     subject = (term or "").strip()
-    mapped = _IMAGE_TOPICS.get(subject.lower())
-    if mapped:
-        return mapped
-    payload = _summary_payload(subject)
-    if payload and payload.get("type") != "disambiguation" and payload.get("title"):
-        return payload["title"]
-    return subject
+    return _IMAGE_TOPICS.get(subject.lower()) or subject
 
 
 def _usable_depiction(photo):
@@ -3123,22 +3112,6 @@ def _usable_depiction(photo):
     if ".svg" in blob.lower():
         return False
     return not _OFF_TOPIC_PICTURE.search(blob)
-
-
-def _lead_photo(payload):
-    source = ((payload or {}).get("originalimage") or {}).get("source") or ""
-    match = re.search(r"/([^/?#]+\.(?:jpe?g|png|webp))", source, re.IGNORECASE)
-    if not match:
-        return None
-    return _commons_file(requests.utils.unquote(match.group(1)), 1280)
-
-
-def _representative_photo(topic, payload):
-    """The picture stored for the topic itself, before a filename search."""
-    for photo in (wikidata_image(topic), _lead_photo(payload)):
-        if photo and _usable_depiction(photo):
-            return photo
-    return None
 
 
 def article_image(term):
@@ -3173,12 +3146,6 @@ def article_image(term):
     shown = (payload or {}).get("title") or name[:1].upper() + name[1:]
     if _requested_color(subject) and not re.search(rf"\b{re.escape(subject.split()[-1])}\b", shown, re.I):
         shown = subject[:1].upper() + subject[1:]
-    if not _requested_color(subject):
-        representative = _representative_photo(name, payload)
-        if representative:
-            representative["thumbnail"] = _sharp_url(representative.get("thumbnail") or "")
-            representative["title"] = shown
-            return representative
     word = re.escape(name)
     photos = _fresh_commons_images(name, limit=8, width=1280)
     if not photos and shown.lower() != name.lower():
