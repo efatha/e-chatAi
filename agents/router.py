@@ -23,6 +23,8 @@ from agents.knowledge_agent import (
     commons_images,
     composed_words,
     google_images,
+    _colors_in_photo,
+    object_color_fallback,
     picture_request,
     wikidata_current,
     wikidata_image,
@@ -841,6 +843,25 @@ def answer_question(
         pictured = picture_request(text)
         if pictured:
             lead = article_image(pictured)
+            if isinstance(lead, dict) and lead.get("alternates"):
+                seen = []
+                for photo in lead["alternates"]:
+                    for name in _colors_in_photo(photo.get("thumbnail") or ""):
+                        if name not in seen:
+                            seen.append(name)
+                colors = f" The colors I can read in them are {', '.join(seen)}." if seen else ""
+                reply = _with_name(
+                    f"I couldn’t find a free picture of {lead['requested']} on my search "
+                    f"but here is the available images of the {lead['object']}.{colors}",
+                    username,
+                )
+                return {
+                    "response": reply,
+                    "source": "knowledge",
+                    "provider": "commons",
+                    "commons": lead["alternates"],
+                    "focus": {"topic": lead["object"], "kind": "picture"},
+                }
             if lead:
                 reply = _with_name(
                     f"Here is a picture of {lead['title']} from Wikimedia Commons.",
@@ -852,6 +873,15 @@ def answer_question(
                     "provider": "commons",
                     "commons": lead,
                     "focus": {"topic": lead["title"], "kind": "picture"},
+                }
+            fallback = object_color_fallback(pictured)
+            if fallback:
+                return {
+                    "response": _with_name(fallback["text"], username),
+                    "source": "knowledge",
+                    "provider": "commons",
+                    "commons": fallback["photos"],
+                    "focus": {"topic": pictured, "kind": "picture"},
                 }
             photos = commons_images(pictured, 1)
             if photos:

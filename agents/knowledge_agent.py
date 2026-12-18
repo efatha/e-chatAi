@@ -132,7 +132,7 @@ def dictionary_entry(term):
 
 PICTURE_RE = re.compile(
     r"^(?:please\s+)?(?:show|give|find|display|get)(?:\s+me)?(?:\s+a|\s+an|\s+the)?"
-    r"\s+(?:picture|photo|photograph|image)s?\s+of\s+(.+?)\s*[?.!]*$",
+    r"\s+(?:picture|photo|photograph|image)s?(?:\s+of)?\s+(.+?)\s*[?.!]*$",
     re.IGNORECASE,
 )
 
@@ -162,6 +162,21 @@ def picture_request(message):
         return None
     term = _clean_term(match.group(1))
     return term if _usable_term(term) else None
+
+
+def _names_object(title, noun):
+    """True when the file title is about the object, not a longer name that only contains it."""
+    plain = (title or "").lower().replace("_", " ").replace("-", " ")
+    match = re.search(rf"\b{re.escape(noun)}\b(.*)$", plain)
+    if not match:
+        return False
+    rest = re.sub(r"\.(?:jpg|jpeg|png|webp)$", "", match.group(1)).strip(" ()[],.")
+    if not rest:
+        return True
+    first = rest.split()[0]
+    if first in {"river", "eagle", "island", "lake", "prawn", "prawns"}:
+        return False
+    return True
 
 
 def _requested_color(term):
@@ -198,6 +213,66 @@ def _pixel_is_color(pixel, color):
     if color == "purple":
         return red > 70 and blue > 70 and green + 15 < min(red, blue)
     return False
+
+
+def _colors_in_photo(url):
+    """Color names that cover a real share of the picture."""
+    if not url:
+        return []
+    try:
+        from io import BytesIO
+        from PIL import Image
+        response = requests.get(url, headers={"User-Agent": WIKI_USER_AGENT}, timeout=12)
+        response.raise_for_status()
+        image = Image.open(BytesIO(response.content)).convert("RGB")
+        image.thumbnail((40, 40))
+        pixels = list(image.getdata())
+    except (requests.RequestException, OSError, ValueError):
+        return []
+    if not pixels:
+        return []
+    found = []
+    for name in ("black", "white", "red", "green", "blue", "yellow", "orange", "brown", "pink", "purple", "gray"):
+        share = sum(1 for pixel in pixels if _pixel_is_color(pixel, name)) / len(pixels)
+        if share >= 0.08:
+            found.append((share, name))
+    found.sort(reverse=True)
+    return [name for _share, name in found[:4]]
+
+
+def object_color_fallback(term):
+    """Pictures of the object when none of them is the requested color."""
+    color = _requested_color(term)
+    if not color:
+        return None
+    noun = " ".join((term or "").split()[1:]).strip()
+    if not noun:
+        return None
+    photos = [
+        photo for photo in _fresh_commons_images(noun, 8)
+        if _names_object(photo.get("title") or "", noun)
+        and not re.search(
+            r"\b(?:legend|opera|film|movie|album|band|lady|pagoda|priest|river)\b",
+            ((photo.get("title") or "") + " " + (photo.get("description") or "")),
+            re.I,
+        )
+        and not re.search(rf"\b{re.escape(color)}\s+{re.escape(noun)}\s+\d", photo.get("title") or "", re.I)
+    ][:3]
+    if not photos:
+        return None
+    seen = []
+    for photo in photos:
+        for name in _colors_in_photo(photo.get("thumbnail") or ""):
+            if name not in seen:
+                seen.append(name)
+    colors = f" The colors I can read in them are {', '.join(seen)}." if seen else ""
+    return {
+        "text": (
+            f"I couldn’t find a free picture of {term} on my search "
+            f"but here is the available images of the {noun}.{colors}"
+        ),
+        "photos": photos,
+    }
 
 
 def _photo_has_color(url, color):
@@ -240,28 +315,40 @@ def commons_images(term, limit=3):
 
 
 def _fresh_commons_images(subject, limit=3, width=1280):
-    try:
-        response = requests.get(
-            "https://commons.wikimedia.org/w/api.php",
-            params={
-                "action": "query",
-                "format": "json",
-                "generator": "search",
-                "gsrsearch": subject,
-                "gsrnamespace": 6,
-                "gsrlimit": max(limit, 8),
-                "prop": "imageinfo",
-                "iiprop": "url|extmetadata|mime",
-                "iiurlwidth": width,
-            },
-            headers={"User-Agent": WIKI_USER_AGENT},
-            timeout=16,
-        )
-        response.raise_for_status()
-        pages = (response.json().get("query") or {}).get("pages") or {}
-    except (requests.RequestException, ValueError) as exc:
-        logger.warning("Commons search failed: %s", type(exc).__name__)
-        return []
+    pages = {}
+    for attempt in range(2):
+        try:
+            response = requests.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "format": "json",
+                    "generator": "search",
+                    "gsrsearch": subject,
+                    "gsrnamespace": 6,
+                    "gsrlimit": max(limit, 8),
+                    "prop": "imageinfo",
+                    "iiprop": "url|extmetadata|mime",
+                    "iiurlwidth": width,
+                },
+                headers={"User-Agent": WIKI_USER_AGENT},
+                timeout=16,
+            )
+            if response.status_code == 429 and attempt == 0:
+                import time
+                time.sleep(2)
+                continue
+            response.raise_for_status()
+            data = response.json()
+            if data.get("error") and attempt == 0:
+                import time
+                time.sleep(2)
+                continue
+            pages = (data.get("query") or {}).get("pages") or {}
+            break
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Commons search failed: %s", type(exc).__name__)
+            return []
     photos = []
     for page in pages.values():
         info = (page.get("imageinfo") or [None])[0] or {}
@@ -276,6 +363,7 @@ def _fresh_commons_images(subject, limit=3, width=1280):
             "thumbnail": thumb,
             "page": "https://commons.wikimedia.org/wiki/" + requests.utils.quote(slug),
             "title": title.replace("File:", ""),
+            "description": _meta_text(meta, "ImageDescription"),
             "creator": _meta_text(meta, "Artist") or "Unknown creator",
             "license": _meta_text(meta, "LicenseShortName") or "See the Commons page",
             "license_url": _meta_text(meta, "LicenseUrl"),
@@ -3015,10 +3103,12 @@ def article_image(term):
         payload = _summary_payload(subject)
         closed = re.sub(r"[\s-]+", "", subject)
         closed_page = _summary_payload(closed) if closed.lower() != subject.lower() else None
-        if closed_page and _plain_title((closed_page.get("title") or "")) == _plain_title(closed):
+        if closed_page and not _requested_color(subject) and _plain_title((closed_page.get("title") or "")) == _plain_title(closed):
             payload = closed_page
             name = closed_page.get("title") or closed
     shown = (payload or {}).get("title") or name[:1].upper() + name[1:]
+    if _requested_color(subject) and not re.search(rf"\b{re.escape(subject.split()[-1])}\b", shown, re.I):
+        shown = subject[:1].upper() + subject[1:]
     word = re.escape(name)
     photos = _fresh_commons_images(name, limit=8, width=1280)
     if not photos and shown.lower() != name.lower():
@@ -3041,11 +3131,22 @@ def article_image(term):
         noun = subject.lower().split()[-1]
         def score(photo):
             plain = (photo.get("title") or "").lower().replace("_", " ").replace("-", " ")
-            if noun not in plain:
+            about = plain + " " + (photo.get("description") or "").lower()
+            if re.search(r"\b(?:legend|opera|film|movie|album|band|beijing|actress|costume|lady|pagoda|priest|river)\b", about):
                 return 0
-            if re.search(rf"\b{re.escape(color)}\b.{{0,8}}\b{re.escape(noun)}\b", plain):
+            if re.search(rf"\b{re.escape(color)}\s+{re.escape(noun)}\s+\d", plain):
+                return 0
+            if re.search(rf"\b{re.escape(noun)}\b", plain) and not _names_object(photo.get("title") or "", noun):
+                return 0
+            near = re.search(rf"\b{re.escape(color)}\b.{{0,8}}\b{re.escape(noun)}\b", plain)
+            if near and _names_object(plain[near.start():], noun):
                 return 3
-            if color in plain and _photo_has_color(photo.get("thumbnail") or "", color):
+            if (
+                re.search(rf"\b{re.escape(color)}\b", plain)
+                and not re.search(rf"\b{re.escape(color)}\s+background\b", plain)
+                and not re.search(rf"\b{re.escape(color)}\s+bellied\b", plain)
+                and _photo_has_color(photo.get("thumbnail") or "", color)
+            ):
                 return 2
             return 0
         pool = ranked and [item[2] for item in ranked] or usable
@@ -3066,7 +3167,10 @@ def article_image(term):
     wide = _wide_commons(original) or _sharp_url(((payload or {}).get("thumbnail") or {}).get("source") or "")
     if not wide or ".svg" in wide.lower() or (payload or {}).get("type") == "disambiguation":
         return None
-    if color and color not in (shown or "").lower() and not _photo_has_color(wide, color):
+    if color and (
+        not re.search(rf"\b{re.escape(color)}\b", (shown or "").lower())
+        or not _names_object(shown, subject.split()[-1])
+    ) and not _photo_has_color(wide, color):
         return None
     return {
         "thumbnail": wide,
