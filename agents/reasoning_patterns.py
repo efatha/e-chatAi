@@ -343,9 +343,9 @@ def _mark_example(sentence):
 
 def _clip_compare_side(part):
     part = re.sub(r",.*$", "", part or "")
-    part = re.sub(r"\b(?:including|for|as)\b.*$", "", part, flags=re.IGNORECASE)
-    part = re.sub(r"^(?:a|an|the)\s+", "", part.strip(" ?.!\"'"), flags=re.IGNORECASE)
-    return part.strip(" ?.!")
+    part = re.sub(r"\b(?:including|for|as|with)\b.*$", "", part, flags=re.IGNORECASE)
+    part = re.sub(r"^(?:a|an|the)\s+", "", part.strip(" ?.!\"'“”‘’"), flags=re.IGNORECASE)
+    return part.strip(" ?.!\"'“”‘’")
 
 
 def _comparison_name(term):

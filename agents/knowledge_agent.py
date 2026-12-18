@@ -2729,6 +2729,197 @@ def _sharp_url(url):
     return widened or url
 
 
+def _asked_word(message):
+    quoted = re.search(r"[‘'\"“]([A-Za-z][\w'-]{1,40})[’'\"”]", message or "")
+    if quoted:
+        return quoted.group(1)
+    match = re.search(
+        r"\b(?:word|define)\s+([A-Za-z][\w'-]{1,40})\b",
+        message or "",
+        re.IGNORECASE,
+    )
+    return match.group(1) if match else ""
+
+
+def _plain_gloss(raw):
+    text = re.sub(r"<[^>]+>", "", raw or "")
+    text = html.unescape(text)
+    text = re.sub(r"\.mw-parser-output.*$", "", text)
+    text = re.sub(r"\s*simple past and past participle of \w+\s*$", "", text, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", text).strip(" .")
+
+
+def _common_senses(word, limit=4, across_blocks=False):
+    """Short dictionary senses, including separate etymology blocks."""
+    term = (word or "").strip().lower()
+    if not term or " " in term:
+        return []
+    try:
+        response = requests.get(
+            "https://en.wiktionary.org/api/rest_v1/page/definition/" + requests.utils.quote(term),
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=12,
+        )
+        if not response.ok:
+            return []
+        blocks = (response.json() or {}).get("en") or []
+    except (requests.RequestException, ValueError):
+        return []
+    senses = []
+    seen = set()
+    seen_parts = set()
+    for block in blocks:
+        part = (block.get("partOfSpeech") or "Word").strip()
+        if part.lower() in seen_parts and not across_blocks:
+            continue
+        added = 0
+        for item in block.get("definitions") or []:
+            text = _plain_gloss(item.get("definition") or "")
+            if len(text) < 12 or text.lower() in seen:
+                continue
+            if text.lower().startswith(("see ", "alternative form", "misspelling", "simple past")):
+                continue
+            seen.add(text.lower())
+            example = ""
+            samples = item.get("parsedExamples") or item.get("examples") or []
+            if samples:
+                sample = samples[0]
+                example = _plain_gloss(sample.get("example") if isinstance(sample, dict) else str(sample))
+            senses.append({"part": part, "text": text, "example": example})
+            added += 1
+            if len(senses) >= limit or (not across_blocks and added >= 2) or across_blocks:
+                break
+        if added:
+            seen_parts.add(part.lower())
+        if len(senses) >= limit:
+            break
+    return senses
+
+
+def explain_word_reply(message):
+    """A dictionary explanation of one word, not a page that merely starts with that word."""
+    text = message or ""
+    if not re.search(r"\bexplain\b", text, re.I) or not re.search(r"\bword\b", text, re.I):
+        return None
+    word = _asked_word(text)
+    senses = _common_senses(word, 3) or _common_senses(word.lower(), 3)
+    if not senses:
+        return None
+    show_examples = bool(re.search(r"\bexamples?\b", text, re.I))
+    lines = [f"{word.lower()} has these common senses:"]
+    for sense in senses:
+        line = f"- {sense['part']}: {sense['text']}."
+        if show_examples and sense.get("example"):
+            line += f" Example: {sense['example']}."
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def sense_list_reply(message):
+    """List the common senses and stop, when the question asks which sense is meant."""
+    text = message or ""
+    if not re.search(r"\b(senses?|meanings?)\b", text, re.I):
+        return None
+    if not re.search(r"\b(define|definition|mean)\b", text, re.I):
+        return None
+    word = _asked_word(text)
+    senses = _common_senses(word, 4, across_blocks=True)
+    if len(senses) < 2:
+        return None
+    lines = [f"{word} has more than one common sense:"]
+    for index, sense in enumerate(senses, start=1):
+        lines.append(f"{index}. {sense['part']}: {sense['text']}.")
+    lines.append("Which one do you mean?")
+    return "\n".join(lines)
+
+
+def _etymology_text(word):
+    try:
+        response = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "parse", "page": word, "prop": "sections", "format": "json"},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=16,
+        )
+        response.raise_for_status()
+        sections = (response.json().get("parse") or {}).get("sections") or []
+    except (requests.RequestException, ValueError):
+        return ""
+    index = next((item.get("index") for item in sections if "etym" in (item.get("line") or "").lower()), None)
+    if not index:
+        return ""
+    try:
+        page = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "parse", "page": word, "prop": "wikitext", "section": index, "format": "json"},
+            headers={"User-Agent": WIKI_USER_AGENT},
+            timeout=16,
+        )
+        page.raise_for_status()
+        raw = ((page.json().get("parse") or {}).get("wikitext") or {}).get("*") or ""
+    except (requests.RequestException, ValueError):
+        return ""
+    raw = re.sub(r"\{\{lang\|[^|]+\|([^}]+)\}\}", r"\1", raw)
+    raw = re.sub(r"\{\{[^}]+\}\}", " ", raw)
+    raw = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]", r"\1", raw)
+    raw = re.sub(r"<ref[^>]*>.*?</ref>", " ", raw, flags=re.S)
+    raw = re.sub(r"''+", "", raw)
+    raw = re.sub(r"<[^>]+>", " ", raw)
+    raw = re.sub(r"\([^)]*\)", " ", raw)
+    raw = re.sub(r"\s+", " ", raw).strip()
+    raw = re.sub(r"^==+\s*Etymology\s*==+\s*", "", raw, flags=re.I)
+    sentences = re.split(r"(?<=[.])\s+", raw)
+    kept = [sentence.strip() for sentence in sentences if len(sentence.strip()) > 40][:2]
+    return " ".join(kept)
+
+
+def etymology_reply(message):
+    """Separate a word's origin from the way it is used now."""
+    text = message or ""
+    if not re.search(r"\b(origin|etymolog)\b", text, re.I):
+        return None
+    word = _asked_word(text)
+    if not word:
+        return None
+    origin = _etymology_text(word)
+    modern = _wikipedia_plain_summary(word) or ""
+    modern = re.sub(r"^-\s*", "", modern).strip()
+    modern = re.split(r"(?<=[.])\s+", modern)[0] if modern else ""
+    if not origin and not modern:
+        return None
+    lines = []
+    if origin:
+        lines.append(f"Etymology: {origin}")
+    if modern:
+        lines.append(f"Modern usage: {modern}")
+    lines.append("The origin names where the word came from. The modern usage is what it means now.")
+    return "\n\n".join(lines)
+
+
+def word_contrast(left, right):
+    """Two dictionary senses, each with an example when the dictionary gives one."""
+    sides = []
+    for word in (left, right):
+        senses = _common_senses(word, 3)
+        if not senses:
+            return None
+        sense = senses[0]
+        if word.lower() == "affect":
+            sense = next((item for item in senses if item["part"].lower() == "verb"), sense)
+        if word.lower() == "effect":
+            sense = next((item for item in senses if item["part"].lower() == "noun"), sense)
+        line = f"{word}: {sense['part']}. {sense['text']}."
+        if sense.get("example"):
+            line += f" Example: {sense['example']}."
+        sides.append(line)
+    return (
+        f"{sides[0]}\n\n{sides[1]}\n\n"
+        "Affect is the verb for influencing something. Effect is the noun for the result."
+        if {left.lower(), right.lower()} == {"affect", "effect"}
+        else f"{sides[0]}\n\n{sides[1]}"
+    )
+
+
 def article_image(term):
     """A sharp Commons photo of the topic, after a one-letter spelling fix."""
     subject = (term or "").strip()
@@ -3067,9 +3258,12 @@ def _local_meaning(term, word_meanings):
 
 
 def _clean_term(term):
-    cleaned = re.sub(r"\s+", " ", (term or "").strip(" \t\"'"))
+    cleaned = (term or "").replace("“", "\"").replace("”", "\"").replace("‘", "'").replace("’", "'")
+    cleaned = re.sub(r"\s+", " ", cleaned.strip(" \t\"'"))
     cleaned = re.sub(r"^(?:the|a|an)\s+", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r",?\s+\band\b\s+(?:why|how|when|where)\b.*$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^word\s+", "", cleaned, flags=re.IGNORECASE)
+    cleaned = cleaned.strip(" \t\"'")
+    cleaned = re.sub(r",?\s+\band\b\s+(?:why|how|when|where|give|giving)\b.*$", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(
         r"\s+in\s+(?:one|two|1|2|a few|simple)\b.*$",
         "",

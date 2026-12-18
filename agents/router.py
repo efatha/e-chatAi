@@ -41,7 +41,12 @@ from agents.knowledge_agent import (
     science_images,
     _one_edit,
     article_image,
+    _common_senses,
+    etymology_reply,
+    explain_word_reply,
+    sense_list_reply,
     wikipedia_definition,
+    word_contrast,
     wikipedia_summary,
 )
 from agents.reasoning_patterns import concept_terms, pattern_answer
@@ -748,8 +753,26 @@ def answer_question(
                 "provider": "local",
             }
     if text and not has_file:
+        explained = explain_word_reply(text)
+        if explained:
+            return {"response": _with_name(explained, username), "source": "knowledge", "provider": "wiktionary"}
+        senses = sense_list_reply(text)
+        if senses:
+            return {"response": _with_name(senses, username), "source": "knowledge", "provider": "wiktionary"}
+        origin = etymology_reply(text)
+        if origin:
+            return {"response": _with_name(origin, username), "source": "knowledge", "provider": "wikipedia"}
+    if text and not has_file:
         terms = concept_terms(text)
         if terms and len(terms) == 2:
+            if all(" " not in term for term in terms):
+                contrast = word_contrast(terms[0], terms[1])
+                if contrast:
+                    return {
+                        "response": _with_name(contrast, username),
+                        "source": "knowledge",
+                        "provider": "wiktionary",
+                    }
             notes = {}
             for term in terms:
                 note = wikipedia_summary(term, text)
@@ -1159,6 +1182,14 @@ def _definition_from_local_or_wikipedia(text, independent, username):
     external = wikipedia_definition(found["term"], text)
     if not external:
         return None
+    if re.search(r"\bexamples?\b", text, re.I) and " " not in found["term"]:
+        samples = [sense for sense in _common_senses(found["term"], 4) if sense.get("example")][:2]
+        if samples:
+            extra = "\n".join(
+                f"Example ({sense['part'].lower()}): {sense['example']}."
+                for sense in samples
+            )
+            external = external + "\n\n" + extra
     result = {
         "response": _with_name(external, username),
         "source": "knowledge",
