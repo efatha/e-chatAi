@@ -1782,6 +1782,50 @@ def _rain_day_offset(message):
     return 0
 
 
+def _rain_met_window(found, day, start_hour, end_hour, offset, now):
+    """Hourly rain amounts from met.no, used when Open-Meteo will not answer the host."""
+    try:
+        response = requests.get(
+            "https://api.met.no/weatherapi/locationforecast/2.0/compact",
+            params={"lat": found["latitude"], "lon": found["longitude"]},
+            headers={"User-Agent": "e-Chat weather (https://e-chatai.onrender.com/)"},
+            timeout=15,
+        )
+        response.raise_for_status()
+        series = ((response.json() or {}).get("properties") or {}).get("timeseries") or []
+    except (requests.RequestException, ValueError):
+        return [], [], False
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo(found.get("timezone") or "UTC")
+    except Exception:
+        zone = timezone.utc
+    tracked = []
+    ahead = []
+    rain_seen = False
+    for item in series:
+        stamp = item.get("time") or ""
+        try:
+            moment = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(zone).replace(tzinfo=None)
+        except ValueError:
+            continue
+        if moment.date().isoformat() != day or moment.hour < start_hour or moment.hour > end_hour:
+            continue
+        block = (item.get("data") or {}).get("next_1_hours") or {}
+        amount = (block.get("details") or {}).get("precipitation_amount")
+        symbol = ((block.get("summary") or {}).get("symbol_code") or "").lower()
+        past_hour = offset < 0 or (offset == 0 and moment.hour < now.hour)
+        if past_hour:
+            if amount is not None:
+                tracked.append(float(amount))
+            continue
+        if amount is not None:
+            ahead.append(float(amount))
+        if any(word in symbol for word in ("rain", "drizzle", "shower", "sleet", "thunder")):
+            rain_seen = True
+    return tracked, ahead, rain_seen
+
+
 def _rain_reply(message):
     """Rain chance or the rain the meteo already tracked, for one place and time."""
     if not _rain_question(message):
@@ -1835,6 +1879,12 @@ def _rain_reply(message):
         elif chance is not None:
             ahead.append(int(chance))
     offset = _rain_day_offset(message)
+    met_ahead = []
+    met_rain = False
+    if not tracked and not ahead:
+        tracked, met_ahead, met_rain = _rain_met_window(
+            found, day, start_hour, end_hour, offset, now
+        )
     if label == "day":
         period = "today" if offset == 0 else "yesterday" if offset < 0 else "tomorrow"
     elif offset == 0:
@@ -1866,6 +1916,30 @@ def _rain_reply(message):
             else f"{period.capitalize()} in {found['label']}, the meteo tracked no rain."
         )
         return {"text": text, "card": None, "focus": {"kind": "weather", "place": place}}
+    if not ahead and (met_ahead or met_rain):
+        total = sum(met_ahead)
+        if total > 0 or met_rain:
+            outlook = (
+                f"Yes, rain is expected in {found['label']} {period}. "
+                f"The meteo forecast shows {total:.1f} mm."
+            )
+        else:
+            outlook = (
+                f"Rain is unlikely in {found['label']} {period}. "
+                "The meteo forecast shows no rain."
+            )
+        if tracked:
+            earlier_total = sum(tracked)
+            outlook += (
+                f" So far the meteo has tracked {earlier_total:.1f} mm."
+                if earlier_total > 0
+                else " So far the meteo has tracked no rain."
+            )
+        return {
+            "text": outlook,
+            "card": None,
+            "focus": {"kind": "weather", "place": place},
+        }
     if not ahead:
         return {"text": f"I couldn't read the rain chance for {found['label']} {period}.", "card": None}
     highest = max(ahead)
