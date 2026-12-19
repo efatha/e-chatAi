@@ -37,6 +37,7 @@ from agents.knowledge_agent import (
     personal_context,
     why_reply,
     translate_reply,
+    rain_follow_place,
     weather_reply,
     conditions_reply,
     botany_reply,
@@ -662,7 +663,25 @@ def answer_question(
                 "source": "reasoning",
                 "provider": "local-rules",
             }
-        weather = weather_reply(text, (focus or {}).get("place") or "")
+        rain_text = text
+        if (
+            (focus or {}).get("kind") == "rain-place"
+            and not re.search(r"\b(?:rain|raining|rainfall)\b", text, re.I)
+            and not re.search(r"\b(?:will|when|what|who|where|how|did|does|play|playing|match|fixture)\b", text, re.I)
+        ):
+            place = rain_follow_place(text)
+            if not place:
+                return {
+                    "response": _with_name(
+                        "Would you please mention the place that you are asking for?",
+                        username,
+                    ),
+                    "source": "knowledge",
+                    "provider": "open-meteo",
+                    "focus": focus,
+                }
+            rain_text = f"{(focus or {}).get('rain_question') or 'will it rain'} in {place}"
+        weather = weather_reply(rain_text, (focus or {}).get("place") or "")
         if weather:
             result = {
                 "response": _with_name(weather["text"], username),
@@ -675,6 +694,8 @@ def answer_question(
                     "place": weather["card"].get("query") or weather["card"].get("place"),
                     "kind": "weather",
                 }
+            elif weather.get("focus"):
+                result["focus"] = weather["focus"]
             return result
         hour = _weather_hour_reply(text, conversation)
         if hour:

@@ -1708,46 +1708,182 @@ def _weather_city(place):
     return re.sub(r"\s+", " ", place).strip(" .,")
 
 
-def _rain_reply(message):
+def _rain_question(message):
+    text = message or ""
+    return bool(
+        re.search(r"\b(?:rain|raining|rainfall)\b", text, re.IGNORECASE)
+        or re.search(r"\bwill it when\b", text, re.IGNORECASE)
+    )
+
+
+def rain_follow_place(message):
+    """Keep only the place named in a follow-up such as 'I said kampala'."""
+    text = re.sub(r"\s+", " ", (message or "").strip(" ?.!"))
+    text = re.sub(r"^(?:no|yes)[, ]+", "", text, flags=re.IGNORECASE)
+    for _ in range(5):
+        shorter = re.sub(
+            r"^(?:please\s+)?(?:i\s+(?:was\s+|am\s+)?(?:asking|asked|said|mean|meant)|"
+            r"(?:the\s+)?(?:place|city|country|area)\s+is|it(?:'s| is)|"
+            r"about|around|for|in|at)\s+",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        ).strip(" ,")
+        if shorter == text:
+            break
+        text = shorter
+    text = re.sub(r"\s+please$", "", text, flags=re.IGNORECASE).strip(" ,")
+    if not text or len(text.split()) > 4:
+        match = re.search(
+            r"\b(?:about|in|at|for|around|said|mean|meant)\s+([A-Za-z][A-Za-z .'-]{1,40})$",
+            message or "",
+            re.IGNORECASE,
+        )
+        text = match.group(1).strip() if match else ""
+    if re.search(
+        r"\b(?:will|when|what|who|where|how|did|does|is|are|play|playing|match|fixture)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return ""
+    return _weather_city(text) if text else ""
+
+
+def _rain_place_name(message):
     match = re.search(
-        r"\brain\b.*\b(?:in|at|for)\s+([A-Za-z][A-Za-z .'-]{1,40})",
+        r"\b(?:in|at|for|around)\s+([A-Za-z][A-Za-z .'-]{1,40})",
         message or "",
         re.IGNORECASE,
     )
     if not match:
+        return ""
+    return _weather_city(match.group(1))
+
+
+def _rain_window(message):
+    text = (message or "").lower()
+    if re.search(r"\bmorning\b", text):
+        return "morning", 5, 11
+    if re.search(r"\bafternoon\b", text):
+        return "afternoon", 12, 17
+    if re.search(r"\bevening\b", text):
+        return "evening", 18, 22
+    if re.search(r"\bnight\b", text):
+        return "night", 22, 23
+    return "day", 0, 23
+
+
+def _rain_day_offset(message):
+    text = (message or "").lower()
+    if re.search(r"\byesterday\b", text):
+        return -1
+    if re.search(r"\btomorrow\b", text):
+        return 1
+    return 0
+
+
+def _rain_reply(message):
+    """Rain chance or the rain the meteo already tracked, for one place and time."""
+    if not _rain_question(message):
         return None
-    place = _weather_city(match.group(1))
+    place = _rain_place_name(message)
+    if not place:
+        return {
+            "text": "Would you please mention the place that you are asking for?",
+            "card": None,
+            "focus": {"kind": "rain-place", "rain_question": (message or "").strip()},
+        }
     found = _weather_place(place)
     if not found:
-        return {"text": f"I couldn't find a city called {place}.", "card": None}
+        return {"text": f"I couldn't find a place called {place}.", "card": None}
     payload = _weather_get(
         "https://api.open-meteo.com/v1/forecast",
         {
             "latitude": found["latitude"],
             "longitude": found["longitude"],
-            "timezone": found["timezone"],
-            "hourly": "precipitation_probability,weather_code",
-            "forecast_days": 2,
+            "timezone": found["timezone"] or "auto",
+            "hourly": "precipitation,precipitation_probability",
+            "past_days": 2,
+            "forecast_days": 3,
         },
     ) or {}
     hourly = payload.get("hourly") or {}
     times = hourly.get("time") or []
+    amounts = hourly.get("precipitation") or []
     chances = hourly.get("precipitation_probability") or []
-    afternoon = []
-    for stamp, chance in zip(times, chances):
-        hour = int(stamp[11:13]) if len(stamp) >= 13 else -1
-        if 12 <= hour <= 17 and chance is not None:
-            afternoon.append(int(chance))
-    if not afternoon:
-        return {"text": f"I couldn't read an afternoon rain chance for {found['label']}.", "card": None}
-    highest = max(afternoon)
-    if highest >= 50:
-        outlook = f"Yes, rain is likely in {found['label']} this afternoon. The highest chance in those hours is {highest}%."
-    elif highest >= 20:
-        outlook = f"Rain is possible in {found['label']} this afternoon. The highest chance in those hours is {highest}%."
+    try:
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo(found["timezone"]))
+    except Exception:
+        now = datetime.now()
+    label, start_hour, end_hour = _rain_window(message)
+    day = (now.date() + timedelta(days=_rain_day_offset(message))).isoformat()
+    tracked = []
+    ahead = []
+    for stamp, amount, chance in zip(times, amounts, chances):
+        if not str(stamp).startswith(day) or len(stamp) < 13:
+            continue
+        hour = int(stamp[11:13])
+        if hour < start_hour or hour > end_hour:
+            continue
+        past_hour = _rain_day_offset(message) < 0 or (
+            _rain_day_offset(message) == 0 and hour < now.hour
+        )
+        if past_hour:
+            if amount is not None:
+                tracked.append(float(amount))
+        elif chance is not None:
+            ahead.append(int(chance))
+    offset = _rain_day_offset(message)
+    if label == "day":
+        period = "today" if offset == 0 else "yesterday" if offset < 0 else "tomorrow"
+    elif offset == 0:
+        period = f"this {label}"
+    elif offset < 0:
+        period = f"yesterday {label}"
     else:
-        outlook = f"Rain is unlikely in {found['label']} this afternoon. The highest chance in those hours is {highest}%."
-    return {"text": outlook + "\n\nSource: Open-Meteo.", "card": None}
+        period = f"tomorrow {label}"
+    if re.search(r"\b(?:did|was|were|had)\b", message or "", re.IGNORECASE) or (
+        tracked and not ahead
+    ):
+        if not tracked:
+            return {"text": f"I couldn't read the rain tracked for {found['label']} {period}.", "card": None}
+        total = sum(tracked)
+        if total > 0:
+            text = f"{period.capitalize()} in {found['label']}, the meteo tracked {total:.1f} mm of rain."
+        else:
+            text = f"{period.capitalize()} in {found['label']}, the meteo tracked no rain."
+        return {
+            "text": text,
+            "card": None,
+            "focus": {"kind": "weather", "place": place},
+        }
+    if not ahead and tracked:
+        total = sum(tracked)
+        text = (
+            f"{period.capitalize()} in {found['label']}, the meteo tracked {total:.1f} mm of rain."
+            if total > 0
+            else f"{period.capitalize()} in {found['label']}, the meteo tracked no rain."
+        )
+        return {"text": text, "card": None, "focus": {"kind": "weather", "place": place}}
+    if not ahead:
+        return {"text": f"I couldn't read the rain chance for {found['label']} {period}.", "card": None}
+    highest = max(ahead)
+    if highest >= 50:
+        outlook = f"Yes, rain is likely in {found['label']} {period}. The highest chance is {highest}%."
+    elif highest >= 20:
+        outlook = f"Rain is possible in {found['label']} {period}. The highest chance is {highest}%."
+    else:
+        outlook = f"Rain is unlikely in {found['label']} {period}. The highest chance is {highest}%."
+    if tracked:
+        total = sum(tracked)
+        earlier = f" So far the meteo has tracked {total:.1f} mm." if total > 0 else " So far the meteo has tracked no rain."
+        outlook += earlier
+    return {
+        "text": outlook,
+        "card": None,
+        "focus": {"kind": "weather", "place": place},
+    }
 
 
 def _forecast_pair(message):
