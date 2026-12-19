@@ -88,7 +88,15 @@ def _conversation_id(requested=None):
 
 @app.before_request
 def _wake():
+    if request.path == "/health":
+        return None
     _start_books()
+
+
+@app.route("/health")
+def health():
+    """Render uses this to see that the woken process is listening."""
+    return "ok", 200, {"Content-Type": "text/plain"}
 
 
 @app.route('/get-username', methods=['POST'])
