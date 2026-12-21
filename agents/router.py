@@ -926,6 +926,20 @@ def answer_question(
                 "provider": "commons",
             }
 
+    if text and not has_file and re.match(r"^how\s+", text, re.I):
+        guided = how_to_reply(text)
+        if guided:
+            reply = guided["text"] if isinstance(guided, dict) else guided
+            result = {
+                "response": _with_name(reply, username),
+                "source": "knowledge",
+                "provider": "duckduckgo" if "Source:" not in reply else "guide",
+                "focus": {"topic": text, "kind": "howto"},
+            }
+            if isinstance(guided, dict) and guided.get("videos"):
+                result["videos"] = guided["videos"]
+            return result
+
     if text and not has_file and re.search(
         r"\b(root|roots|seed|seeds|germinat\w*|soil|fertil\w*|plant|plants|seedling|botany)\b",
         text,

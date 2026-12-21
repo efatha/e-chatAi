@@ -6288,6 +6288,55 @@ def _matching_commons(subject, must, limit):
     return photos
 
 
+def _wiki_answer_sentences(question, limit=2):
+    """Lead sentences from a Wikipedia page the host can open."""
+    query = re.sub(r"\s+", " ", (question or "")).strip()
+    titles = _wiki_titles(query)
+    if not titles:
+        words = [
+            word for word in _content_words(query)
+            if word not in {"what", "how", "conditions", "condition", "plant", "planting"}
+        ]
+        if words:
+            titles = _wiki_titles(" ".join(words[:4]))
+    if not titles:
+        return []
+    wanted = {
+        word for word in _content_words(query)
+        if word not in {"what", "how", "when", "which", "conditions", "condition"}
+    }
+    marks = ("soil", "sun", "water", "temperature", "season", "frost", "rain", "climate", "warm", "sow", "seed", "grow", "fertil")
+    wants_conditions = bool(re.search(r"\bconditions?\b", query, re.I))
+    ranked = []
+    for extract in _wiki_extracts(titles[:2]):
+        cleaned = re.sub(r"={2,}[^=]+={2,}", " ", extract or "")
+        for sentence in re.split(r"(?<=[.!?])\s+", cleaned):
+            sentence = re.sub(r"\s+", " ", sentence).strip()
+            if len(sentence) < 50 or len(sentence) > 320:
+                continue
+            lowered = sentence.lower()
+            if re.search(r"\b(jumping|moth|boil|cook|eaten|toxic)\b", lowered):
+                continue
+            hits = sum(1 for word in wanted if re.search(rf"\b{re.escape(word)}\b", lowered))
+            if wanted and hits == 0:
+                continue
+            marked = sum(1 for mark in marks if mark in lowered)
+            if wants_conditions and not re.search(
+                r"\b(soil|sun|water|temperature|season|frost|rain|climate|warm|summer|fertil\w*|sow)\b",
+                lowered,
+            ):
+                continue
+            ranked.append((hits + marked, sentence))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    kept = []
+    for _score, sentence in ranked:
+        if sentence not in kept:
+            kept.append(sentence)
+        if len(kept) == limit:
+            break
+    return kept
+
+
 def botany_reply(message):
     """Science and botany questions use the same public snippets as a why question."""
     text = re.sub(r"\s+", " ", (message or "")).strip()
@@ -6303,16 +6352,19 @@ def botany_reply(message):
     if not re.search(r"\b(what|how|why|when|which|difference|compare|conditions|function|types|happen|test|observe)\b", text, re.I):
         return None
     facts = []
-    for note in _duckduckgo_snippets(text) or []:
-        spoken = _spoken_note(note) or note.strip()
+    wiki = _wiki_answer_sentences(text)
+    notes = wiki or _duckduckgo_snippets(text) or []
+    for note in notes:
+        spoken = note.strip() if wiki else (_spoken_note(note) or note.strip())
         if spoken and spoken not in facts:
             facts.append(spoken)
     lines = []
     if facts:
         lines.append(" ".join(facts[:2]))
-    paragraph = _libretexts_paragraph(text)
-    if paragraph:
-        lines.append(paragraph)
+    if not lines:
+        paragraph = _libretexts_paragraph(text)
+        if paragraph:
+            lines.append(paragraph)
     if not lines:
         return None
     return {"text": "\n\n".join(lines), "images": science_images(text)}
