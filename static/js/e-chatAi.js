@@ -1396,9 +1396,449 @@ const generateEchatResponse = async (incomingMsgDiv, conversationId, sentMessage
     return;
   }
 };
+const emojiBtn = document.getElementById("emoji-btn");
+const emojiPicker = document.getElementById("emoji-picker");
+const emojiSearch = document.getElementById("emoji-search");
+const emojiGrid = document.getElementById("emoji-grid");
+const EMOJI_BOARD = [
+  ["😀", "grinning smile happy"], ["😃", "smile happy"], ["😄", "smile laugh happy"],
+  ["😁", "grin happy"], ["😆", "laugh happy"], ["😅", "sweat smile"],
+  ["🤣", "rolling laugh"], ["😂", "joy tears laugh"], ["🙂", "slight smile"],
+  ["🙃", "upside down"], ["😉", "wink"], ["😊", "blush smile"],
+  ["😇", "angel innocent"], ["🥰", "love hearts"], ["😍", "heart eyes love"],
+  ["🤩", "star struck"], ["😘", "kiss"], ["😗", "kissing"],
+  ["😚", "kiss closed eyes"], ["😙", "kiss smile"], ["🥲", "tear smile"],
+  ["😋", "yum tongue"], ["😛", "tongue"], ["😜", "wink tongue"],
+  ["🤪", "zany"], ["😝", "squint tongue"], ["🤑", "money"],
+  ["🤗", "hug"], ["🤭", "hand over mouth"], ["🤫", "shush quiet"],
+  ["🤔", "thinking"], ["🤐", "zipper mouth"], ["🤨", "raised eyebrow"],
+  ["😐", "neutral"], ["😑", "expressionless"], ["😶", "no mouth"],
+  ["😏", "smirk"], ["😒", "unamused"], ["🙄", "eye roll"],
+  ["😬", "grimace"], ["😮‍💨", "exhale sigh"], ["🤥", "lying"],
+  ["😌", "relieved"], ["😔", "pensive sad"], ["😪", "sleepy"],
+  ["🤤", "drool"], ["😴", "sleep"], ["😷", "mask"],
+  ["🤒", "sick thermometer"], ["🤕", "hurt bandage"], ["🤢", "nausea"],
+  ["🤮", "vomit"], ["🤧", "sneeze"], ["🥵", "hot"],
+  ["🥶", "cold"], ["🥴", "woozy"], ["😵", "dizzy"],
+  ["🤯", "mind blown"], ["🤠", "cowboy"], ["🥳", "party"],
+  ["🥸", "disguise"], ["😎", "cool sunglasses"], ["🤓", "nerd"],
+  ["🧐", "monocle"], ["😕", "confused"], ["😟", "worried"],
+  ["🙁", "frown"], ["☹️", "sad frown"], ["😮", "surprised"],
+  ["😯", "hushed"], ["😲", "astonished"], ["😳", "flushed"],
+  ["🥺", "pleading"], ["😦", "frowning open"], ["😧", "anguished"],
+  ["😨", "fear"], ["😰", "anxious sweat"], ["😥", "sad relieved"],
+  ["😢", "cry"], ["😭", "sob cry"], ["😱", "scream fear"],
+  ["😖", "confounded"], ["😣", "persevering"], ["😞", "disappointed"],
+  ["😓", "downcast sweat"], ["😩", "weary"], ["😫", "tired"],
+  ["🥱", "yawn"], ["😤", "triumph steam"], ["😡", "rage angry"],
+  ["😠", "angry"], ["🤬", "cursing"], ["😈", "smiling devil"],
+  ["👿", "angry devil"], ["💀", "skull"], ["☠️", "skull crossbones"],
+  ["💩", "poop"], ["🤡", "clown"], ["👹", "ogre"],
+  ["👺", "goblin"], ["👻", "ghost"], ["👽", "alien"],
+  ["👾", "alien monster"], ["🤖", "robot"], ["😺", "grinning cat"],
+  ["😸", "grinning cat smile"], ["😹", "cat joy"], ["😻", "heart eyes cat"],
+  ["😼", "wry cat"], ["😽", "kissing cat"], ["🙀", "weary cat"],
+  ["😿", "crying cat"], ["😾", "pouting cat"], ["🙈", "see no evil"],
+  ["🙉", "hear no evil"], ["🙊", "speak no evil"], ["💋", "kiss mark"],
+  ["💌", "love letter"], ["💘", "heart arrow"], ["💝", "heart ribbon"],
+  ["💖", "sparkling heart"], ["💗", "growing heart"], ["💓", "beating heart"],
+  ["💞", "revolving hearts"], ["💕", "two hearts"], ["💟", "heart decoration"],
+  ["❣️", "heart exclamation"], ["💔", "broken heart"], ["❤️", "red heart"],
+  ["🧡", "orange heart"], ["💛", "yellow heart"], ["💚", "green heart"],
+  ["💙", "blue heart"], ["💜", "purple heart"], ["🖤", "black heart"],
+  ["🤍", "white heart"], ["🤎", "brown heart"], ["💯", "hundred"],
+  ["💢", "anger"], ["💥", "collision"], ["💫", "dizzy star"],
+  ["💦", "sweat drops"], ["💨", "dash"], ["🕳️", "hole"],
+  ["💣", "bomb"], ["💬", "speech balloon"], ["👁️‍🗨️", "eye speech"],
+  ["🗨️", "left speech"], ["🗯️", "anger bubble"], ["💭", "thought balloon"],
+  ["💤", "zzz sleep"], ["👋", "wave hand"], ["🤚", "raised back of hand"],
+  ["🖐️", "hand fingers"], ["✋", "raised hand"], ["🖖", "vulcan"],
+  ["👌", "ok hand"], ["🤌", "pinched fingers"], ["🤏", "pinch"],
+  ["✌️", "victory peace"], ["🤞", "crossed fingers"], ["🤟", "love you gesture"],
+  ["🤘", "rock horns"], ["🤙", "call me"], ["👈", "point left"],
+  ["👉", "point right"], ["👆", "point up"], ["🖕", "middle finger"],
+  ["👇", "point down"], ["☝️", "index up"], ["👍", "thumbs up"],
+  ["👎", "thumbs down"], ["✊", "fist"], ["👊", "punch"],
+  ["🤛", "left fist"], ["🤜", "right fist"], ["👏", "clap"],
+  ["🙌", "raising hands"], ["👐", "open hands"], ["🤲", "palms up"],
+  ["🤝", "handshake"], ["🙏", "pray thanks"], ["✍️", "writing hand"],
+  ["💅", "nail polish"], ["🤳", "selfie"], ["💪", "muscle strong"],
+  ["🦾", "mechanical arm"], ["🦿", "mechanical leg"], ["🦵", "leg"],
+  ["🦶", "foot"], ["👂", "ear"], ["🦻", "ear hearing aid"],
+  ["👃", "nose"], ["🧠", "brain"], ["🫀", "heart organ"],
+  ["🫁", "lungs"], ["🦷", "tooth"], ["🦴", "bone"],
+  ["👀", "eyes"], ["👁️", "eye"], ["👅", "tongue"],
+  ["👄", "mouth"], ["👶", "baby"], ["🧒", "child"],
+  ["👦", "boy"], ["👧", "girl"], ["🧑", "person"],
+  ["👨", "man"], ["👩", "woman"], ["🧓", "older person"],
+  ["👴", "old man"], ["👵", "old woman"], ["🐶", "dog"],
+  ["🐱", "cat"], ["🐭", "mouse"], ["🐹", "hamster"],
+  ["🐰", "rabbit"], ["🦊", "fox"], ["🐻", "bear"],
+  ["🐼", "panda"], ["🐨", "koala"], ["🐯", "tiger"],
+  ["🦁", "lion"], ["🐮", "cow"], ["🐷", "pig"],
+  ["🐸", "frog"], ["🐵", "monkey"], ["🐔", "chicken"],
+  ["🐧", "penguin"], ["🐦", "bird"], ["🐤", "chick"],
+  ["🦆", "duck"], ["🦅", "eagle"], ["🦉", "owl"],
+  ["🦇", "bat"], ["🐺", "wolf"], ["🐗", "boar"],
+  ["🐴", "horse"], ["🦄", "unicorn"], ["🐝", "bee"],
+  ["🐛", "bug"], ["🦋", "butterfly"], ["🐌", "snail"],
+  ["🐞", "lady beetle"], ["🐜", "ant"], ["🦟", "mosquito"],
+  ["🐢", "turtle"], ["🐍", "snake"], ["🦎", "lizard"],
+  ["🦖", "t-rex"], ["🦕", "sauropod"], ["🐙", "octopus"],
+  ["🦑", "squid"], ["🦐", "shrimp"], ["🦞", "lobster"],
+  ["🦀", "crab"], ["🐡", "blowfish"], ["🐠", "tropical fish"],
+  ["🐟", "fish"], ["🐬", "dolphin"], ["🐳", "whale"],
+  ["🦈", "shark"], ["🐊", "crocodile"], ["🐅", "tiger"],
+  ["🐆", "leopard"], ["🦓", "zebra"], ["🦍", "gorilla"],
+  ["🐘", "elephant"], ["🦛", "hippo"], ["🦏", "rhino"],
+  ["🐪", "camel"], ["🦒", "giraffe"], ["🦘", "kangaroo"],
+  ["🐃", "water buffalo"], ["🐂", "ox"], ["🐄", "cow"],
+  ["🐎", "horse race"], ["🐖", "pig"], ["🐏", "ram"],
+  ["🐑", "sheep"], ["🐐", "goat"], ["🦌", "deer"],
+  ["🐕", "dog"], ["🐩", "poodle"], ["🐈", "cat"],
+  ["🐓", "rooster"], ["🦃", "turkey"], ["🦚", "peacock"],
+  ["🦜", "parrot"], ["🦢", "swan"], ["🕊️", "dove"],
+  ["🐇", "rabbit"], ["🦝", "raccoon"], ["🦨", "skunk"],
+  ["🦡", "badger"], ["🦦", "otter"], ["🦥", "sloth"],
+  ["🐁", "mouse"], ["🐀", "rat"], ["🐿️", "chipmunk"],
+  ["🦔", "hedgehog"], ["🌵", "cactus"], ["🎄", "christmas tree"],
+  ["🌲", "evergreen"], ["🌳", "tree"], ["🌴", "palm"],
+  ["🌱", "seedling"], ["🌿", "herb"], ["☘️", "shamrock"],
+  ["🍀", "clover"], ["🎍", "pine decoration"], ["🎋", "tanabata"],
+  ["🍃", "leaves"], ["🍂", "fallen leaf"], ["🍁", "maple leaf"],
+  ["🍄", "mushroom"], ["🌾", "rice"], ["💐", "bouquet"],
+  ["🌷", "tulip"], ["🌹", "rose"], ["🥀", "wilted flower"],
+  ["🌺", "hibiscus"], ["🌸", "cherry blossom"], ["🌼", "blossom"],
+  ["🌻", "sunflower"], ["🌞", "sun face"], ["🌝", "full moon face"],
+  ["🌛", "first quarter moon face"], ["🌜", "last quarter moon face"], ["🌚", "new moon face"],
+  ["🌕", "full moon"], ["🌖", "waning gibbous"], ["🌗", "last quarter moon"],
+  ["🌘", "waning crescent"], ["🌑", "new moon"], ["🌒", "waxing crescent"],
+  ["🌓", "first quarter moon"], ["🌔", "waxing gibbous"], ["🌙", "crescent moon"],
+  ["🌎", "earth americas"], ["🌍", "earth africa"], ["🌏", "earth asia"],
+  ["🪐", "ringed planet"], ["💫", "dizzy"], ["⭐", "star"],
+  ["🌟", "glowing star"], ["✨", "sparkles"], ["⚡", "lightning"],
+  ["☄️", "comet"], ["💥", "boom"], ["🔥", "fire"],
+  ["🌪️", "tornado"], ["🌈", "rainbow"], ["☀️", "sun"],
+  ["🌤️", "sun small cloud"], ["⛅", "sun cloud"], ["🌥️", "sun behind cloud"],
+  ["☁️", "cloud"], ["🌦️", "sun rain"], ["🌧️", "rain cloud"],
+  ["⛈️", "thunder rain"], ["🌩️", "lightning cloud"], ["🌨️", "snow cloud"],
+  ["❄️", "snowflake"], ["☃️", "snowman"], ["⛄", "snowman no snow"],
+  ["🌬️", "wind"], ["💨", "dash wind"], ["💧", "droplet"],
+  ["💦", "sweat"], ["☔", "umbrella rain"], ["☂️", "umbrella"],
+  ["🌊", "wave ocean"], ["🌫️", "fog"], ["🍏", "green apple"],
+  ["🍎", "red apple"], ["🍐", "pear"], ["🍊", "tangerine"],
+  ["🍋", "lemon"], ["🍌", "banana"], ["🍉", "watermelon"],
+  ["🍇", "grapes"], ["🍓", "strawberry"], ["🫐", "blueberries"],
+  ["🍈", "melon"], ["🍒", "cherries"], ["🍑", "peach"],
+  ["🥭", "mango"], ["🍍", "pineapple"], ["🥥", "coconut"],
+  ["🥝", "kiwi"], ["🍅", "tomato"], ["🍆", "eggplant"],
+  ["🥑", "avocado"], ["🥦", "broccoli"], ["🥬", "leafy green"],
+  ["🥒", "cucumber"], ["🌶️", "hot pepper"], ["🫑", "bell pepper"],
+  ["🌽", "corn"], ["🥕", "carrot"], ["🫒", "olive"],
+  ["🧄", "garlic"], ["🧅", "onion"], ["🥔", "potato"],
+  ["🍠", "sweet potato"], ["🥐", "croissant"], ["🥯", "bagel"],
+  ["🍞", "bread"], ["🥖", "baguette"], ["🥨", "pretzel"],
+  ["🧀", "cheese"], ["🥚", "egg"], ["🍳", "cooking egg"],
+  ["🧈", "butter"], ["🥞", "pancakes"], ["🧇", "waffle"],
+  ["🥓", "bacon"], ["🥩", "steak"], ["🍗", "poultry leg"],
+  ["🍖", "meat bone"], ["🌭", "hot dog"], ["🍔", "burger"],
+  ["🍟", "fries"], ["🍕", "pizza"], ["🫓", "flatbread"],
+  ["🥪", "sandwich"], ["🥙", "stuffed flatbread"], ["🧆", "falafel"],
+  ["🌮", "taco"], ["🌯", "burrito"], ["🫔", "tamale"],
+  ["🥗", "salad"], ["🥘", "paella"], ["🫕", "fondue"],
+  ["🥫", "canned food"], ["🍝", "spaghetti"], ["🍜", "ramen"],
+  ["🍲", "stew"], ["🍛", "curry"], ["🍣", "sushi"],
+  ["🍱", "bento"], ["🥟", "dumpling"], ["🦪", "oyster"],
+  ["🍤", "fried shrimp"], ["🍙", "rice ball"], ["🍚", "cooked rice"],
+  ["🍘", "rice cracker"], ["🍥", "fish cake"], ["🥠", "fortune cookie"],
+  ["🥮", "moon cake"], ["🍢", "oden"], ["🍡", "dango"],
+  ["🍧", "shaved ice"], ["🍨", "ice cream"], ["🍦", "soft ice cream"],
+  ["🥧", "pie"], ["🧁", "cupcake"], ["🍰", "cake"],
+  ["🎂", "birthday cake"], ["🍮", "custard"], ["🍭", "lollipop"],
+  ["🍬", "candy"], ["🍫", "chocolate"], ["🍿", "popcorn"],
+  ["🍩", "doughnut"], ["🍪", "cookie"], ["🌰", "chestnut"],
+  ["🥜", "peanuts"], ["🍯", "honey"], ["🥛", "milk"],
+  ["🍼", "baby bottle"], ["☕", "coffee"], ["🍵", "tea"],
+  ["🧃", "juice"], ["🥤", "cup straw"], ["🧋", "bubble tea"],
+  ["🍶", "sake"], ["🍺", "beer"], ["🍻", "beers"],
+  ["🥂", "clinking glasses"], ["🍷", "wine"], ["🥃", "tumbler"],
+  ["🍸", "cocktail"], ["🍹", "tropical drink"], ["🧉", "mate"],
+  ["🍾", "champagne"], ["🧊", "ice"], ["🥄", "spoon"],
+  ["🍴", "fork knife"], ["🍽️", "plate"], ["🥣", "bowl spoon"],
+  ["🥡", "takeout"], ["🥢", "chopsticks"], ["🧂", "salt"],
+  ["⚽", "soccer football"], ["🏀", "basketball"], ["🏈", "american football"],
+  ["⚾", "baseball"], ["🥎", "softball"], ["🎾", "tennis"],
+  ["🏐", "volleyball"], ["🏉", "rugby"], ["🥏", "flying disc"],
+  ["🎱", "pool 8 ball"], ["🪀", "yo-yo"], ["🏓", "ping pong"],
+  ["🏸", "badminton"], ["🏒", "ice hockey"], ["🏑", "field hockey"],
+  ["🥍", "lacrosse"], ["🏏", "cricket"], ["🪃", "boomerang"],
+  ["🥅", "goal net"], ["⛳", "golf"], ["🪁", "kite"],
+  ["🏹", "bow arrow"], ["🎣", "fishing"], ["🤿", "diving"],
+  ["🥊", "boxing"], ["🥋", "martial arts"], ["🎽", "running shirt"],
+  ["🛹", "skateboard"], ["🛼", "roller skate"], ["🛷", "sled"],
+  ["⛸️", "ice skate"], ["🥌", "curling"], ["🎿", "skis"],
+  ["⛷️", "skier"], ["🏂", "snowboard"], ["🪂", "parachute"],
+  ["🏋️", "weight lifter"], ["🤼", "wrestlers"], ["🤸", "cartwheel"],
+  ["⛹️", "bouncing ball"], ["🤺", "fencing"], ["🤾", "handball"],
+  ["🏌️", "golfing"], ["🏇", "horse racing"], ["🧘", "lotus yoga"],
+  ["🏄", "surfing"], ["🏊", "swimming"], ["🤽", "water polo"],
+  ["🚣", "rowing"], ["🧗", "climbing"], ["🚵", "mountain biking"],
+  ["🚴", "biking"], ["🏆", "trophy"], ["🥇", "gold medal"],
+  ["🥈", "silver medal"], ["🥉", "bronze medal"], ["🏅", "sports medal"],
+  ["🎖️", "military medal"], ["🏵️", "rosette"], ["🎗️", "reminder ribbon"],
+  ["🎫", "ticket"], ["🎟️", "admission tickets"], ["🎪", "circus"],
+  ["🤹", "juggling"], ["🎭", "performing arts"], ["🩰", "ballet"],
+  ["🎨", "art palette"], ["🎬", "clapper"], ["🎤", "microphone"],
+  ["🎧", "headphones"], ["🎼", "musical score"], ["🎹", "piano"],
+  ["🥁", "drum"], ["🪘", "long drum"], ["🎷", "saxophone"],
+  ["🎺", "trumpet"], ["🎸", "guitar"], ["🪕", "banjo"],
+  ["🎻", "violin"], ["🎲", "dice"], ["♟️", "chess"],
+  ["🎯", "bullseye"], ["🎳", "bowling"], ["🎮", "video game"],
+  ["🎰", "slot machine"], ["🧩", "puzzle"], ["🚗", "car"],
+  ["🚕", "taxi"], ["🚙", "suv"], ["🚌", "bus"],
+  ["🚎", "trolley"], ["🏎️", "race car"], ["🚓", "police car"],
+  ["🚑", "ambulance"], ["🚒", "fire engine"], ["🚐", "minibus"],
+  ["🛻", "pickup"], ["🚚", "truck"], ["🚛", "articulated lorry"],
+  ["🚜", "tractor"], ["🛵", "scooter"], ["🏍️", "motorcycle"],
+  ["🛺", "auto rickshaw"], ["🚲", "bicycle"], ["🛴", "kick scooter"],
+  ["🚨", "police light"], ["🚔", "oncoming police"], ["🚍", "oncoming bus"],
+  ["🚘", "oncoming car"], ["🚖", "oncoming taxi"], ["🚡", "aerial tram"],
+  ["🚠", "mountain cable"], ["🚟", "suspension railway"], ["🚃", "railway car"],
+  ["🚋", "tram car"], ["🚞", "mountain railway"], ["🚝", "monorail"],
+  ["🚄", "high speed train"], ["🚅", "bullet train"], ["🚈", "light rail"],
+  ["🚂", "locomotive"], ["🚆", "train"], ["🚇", "metro"],
+  ["🚊", "tram"], ["🚉", "station"], ["✈️", "airplane"],
+  ["🛫", "departure"], ["🛬", "arrival"], ["🛩️", "small airplane"],
+  ["💺", "seat"], ["🛰️", "satellite"], ["🚀", "rocket"],
+  ["🛸", "flying saucer"], ["🚁", "helicopter"], ["🛶", "canoe"],
+  ["⛵", "sailboat"], ["🚤", "speedboat"], ["🛥️", "motor boat"],
+  ["🛳️", "passenger ship"], ["⛴️", "ferry"], ["🚢", "ship"],
+  ["⚓", "anchor"], ["⛽", "fuel"], ["🚧", "construction"],
+  ["🚦", "traffic light"], ["🚥", "horizontal traffic light"], ["🗺️", "map"],
+  ["🗿", "moai"], ["🗽", "statue of liberty"], ["🗼", "tokyo tower"],
+  ["🏰", "castle"], ["🏯", "japanese castle"], ["🏟️", "stadium"],
+  ["🎡", "ferris wheel"], ["🎢", "roller coaster"], ["🎠", "carousel"],
+  ["⛲", "fountain"], ["⛱️", "umbrella ground"], ["🏖️", "beach"],
+  ["🏝️", "desert island"], ["🏜️", "desert"], ["🌋", "volcano"],
+  ["⛰️", "mountain"], ["🏔️", "snow mountain"], ["🗻", "mount fuji"],
+  ["🏕️", "camping"], ["⛺", "tent"], ["🏠", "house"],
+  ["🏡", "house garden"], ["🏘️", "houses"], ["🏚️", "derelict house"],
+  ["🏗️", "building construction"], ["🏭", "factory"], ["🏢", "office"],
+  ["🏬", "department store"], ["🏣", "japanese post"], ["🏤", "post office"],
+  ["🏥", "hospital"], ["🏦", "bank"], ["🏨", "hotel"],
+  ["🏪", "convenience store"], ["🏫", "school"], ["🏩", "love hotel"],
+  ["💒", "wedding"], ["🏛️", "classical building"], ["⛪", "church"],
+  ["🕌", "mosque"], ["🕍", "synagogue"], ["🛕", "hindu temple"],
+  ["🕋", "kaaba"], ["⛩️", "shinto shrine"], ["🛤️", "railway track"],
+  ["🛣️", "motorway"], ["🗾", "japan map"], ["🎑", "moon viewing"],
+  ["🏞️", "national park"], ["🌅", "sunrise"], ["🌄", "sunrise mountains"],
+  ["🌠", "shooting star"], ["🎇", "sparkler"], ["🎆", "fireworks"],
+  ["🌇", "sunset"], ["🌆", "city dusk"], ["🏙️", "cityscape"],
+  ["🌃", "night stars"], ["🌌", "milky way"], ["🌉", "bridge night"],
+  ["🌁", "foggy"], ["⌚", "watch"], ["📱", "phone"],
+  ["📲", "phone arrow"], ["💻", "laptop"], ["⌨️", "keyboard"],
+  ["🖥️", "desktop"], ["🖨️", "printer"], ["🖱️", "computer mouse"],
+  ["🖲️", "trackball"], ["🕹️", "joystick"], ["🗜️", "clamp"],
+  ["💽", "minidisc"], ["💾", "floppy"], ["💿", "optical disk"],
+  ["📀", "dvd"], ["📼", "videocassette"], ["📷", "camera"],
+  ["📸", "camera flash"], ["📹", "video camera"], ["🎥", "movie camera"],
+  ["📽️", "film projector"], ["🎞️", "film frames"], ["📞", "telephone receiver"],
+  ["☎️", "telephone"], ["📟", "pager"], ["📠", "fax"],
+  ["📺", "television"], ["📻", "radio"], ["🎙️", "studio mic"],
+  ["🎚️", "level slider"], ["🎛️", "control knobs"], ["🧭", "compass"],
+  ["⏱️", "stopwatch"], ["⏲️", "timer"], ["⏰", "alarm clock"],
+  ["🕰️", "mantel clock"], ["⌛", "hourglass done"], ["⏳", "hourglass"],
+  ["📡", "satellite antenna"], ["🔋", "battery"], ["🔌", "plug"],
+  ["💡", "bulb idea"], ["🔦", "flashlight"], ["🕯️", "candle"],
+  ["🪔", "diya lamp"], ["🧯", "extinguisher"], ["🛢️", "oil drum"],
+  ["💸", "money wings"], ["💵", "dollar"], ["💴", "yen"],
+  ["💶", "euro"], ["💷", "pound"], ["🪙", "coin"],
+  ["💰", "money bag"], ["💳", "credit card"], ["💎", "gem"],
+  ["⚖️", "balance scale"], ["🪜", "ladder"], ["🧰", "toolbox"],
+  ["🪛", "screwdriver"], ["🔧", "wrench"], ["🔨", "hammer"],
+  ["⚒️", "hammer pick"], ["🛠️", "hammer wrench"], ["⛏️", "pick"],
+  ["🪚", "saw"], ["🔩", "nut bolt"], ["⚙️", "gear"],
+  ["🪤", "mouse trap"], ["🧱", "brick"], ["⛓️", "chains"],
+  ["🧲", "magnet"], ["🔫", "water pistol"], ["💣", "bomb"],
+  ["🧨", "firecracker"], ["🪓", "axe"], ["🔪", "kitchen knife"],
+  ["🗡️", "dagger"], ["⚔️", "crossed swords"], ["🛡️", "shield"],
+  ["🚬", "cigarette"], ["⚰️", "coffin"], ["🪦", "headstone"],
+  ["⚱️", "urn"], ["🏺", "amphora"], ["🔮", "crystal ball"],
+  ["📿", "prayer beads"], ["🧿", "nazar"], ["💈", "barber"],
+  ["⚗️", "alembic"], ["🔭", "telescope"], ["🔬", "microscope"],
+  ["🕳️", "hole"], ["🩹", "bandage"], ["🩺", "stethoscope"],
+  ["💊", "pill"], ["💉", "syringe"], ["🩸", "blood drop"],
+  ["🧬", "dna"], ["🦠", "microbe"], ["🧫", "petri dish"],
+  ["🧪", "test tube"], ["🌡️", "thermometer"], ["🧹", "broom"],
+  ["🧺", "basket"], ["🧻", "toilet paper"], ["🚽", "toilet"],
+  ["🚰", "potable water"], ["🚿", "shower"], ["🛁", "bathtub"],
+  ["🛀", "bath"], ["🧼", "soap"], ["🪥", "toothbrush"],
+  ["🪒", "razor"], ["🧽", "sponge"], ["🪣", "bucket"],
+  ["🧴", "lotion"], ["🛎️", "bellhop"], ["🔑", "key"],
+  ["🗝️", "old key"], ["🚪", "door"], ["🪑", "chair"],
+  ["🛋️", "couch lamp"], ["🛏️", "bed"], ["🛌", "person bed"],
+  ["🧸", "teddy bear"], ["🖼️", "framed picture"], ["🪞", "mirror"],
+  ["🪟", "window"], ["🛍️", "shopping bags"], ["🛒", "cart"],
+  ["🎁", "gift"], ["🎈", "balloon"], ["🎏", "carp streamer"],
+  ["🎀", "ribbon"], ["🎊", "confetti ball"], ["🎉", "party popper"],
+  ["🎎", "dolls"], ["🏮", "red lantern"], ["🎐", "wind chime"],
+  ["🧧", "red envelope"], ["✉️", "envelope"], ["📩", "envelope arrow"],
+  ["📨", "incoming envelope"], ["📧", "email"], ["💌", "love letter"],
+  ["📥", "inbox"], ["📤", "outbox"], ["📦", "package"],
+  ["🏷️", "label"], ["📪", "mailbox closed"], ["📫", "mailbox"],
+  ["📬", "mailbox mail"], ["📭", "mailbox empty"], ["📮", "postbox"],
+  ["📯", "postal horn"], ["📜", "scroll"], ["📃", "page curl"],
+  ["📄", "page"], ["📑", "bookmark tabs"], ["🧾", "receipt"],
+  ["📊", "bar chart"], ["📈", "chart up"], ["📉", "chart down"],
+  ["🗒️", "spiral notepad"], ["🗓️", "spiral calendar"], ["📆", "tear calendar"],
+  ["📅", "calendar"], ["🗑️", "wastebasket"], ["📇", "card index"],
+  ["🗃️", "card file"], ["🗳️", "ballot"], ["🗄️", "file cabinet"],
+  ["📋", "clipboard"], ["📁", "folder"], ["📂", "open folder"],
+  ["🗂️", "card dividers"], ["🗞️", "rolled newspaper"], ["📰", "newspaper"],
+  ["📓", "notebook"], ["📔", "notebook decorative"], ["📒", "ledger"],
+  ["📕", "closed book"], ["📗", "green book"], ["📘", "blue book"],
+  ["📙", "orange book"], ["📚", "books"], ["📖", "open book"],
+  ["🔖", "bookmark"], ["🧷", "safety pin"], ["🔗", "link"],
+  ["📎", "paperclip"], ["🖇️", "linked paperclips"], ["📐", "triangular ruler"],
+  ["📏", "straight ruler"], ["🧮", "abacus"], ["📌", "pushpin"],
+  ["📍", "round pushpin"], ["✂️", "scissors"], ["🖊️", "pen"],
+  ["🖋️", "fountain pen"], ["✒️", "black nib"], ["🖌️", "paintbrush"],
+  ["🖍️", "crayon"], ["📝", "memo pencil"], ["✏️", "pencil"],
+  ["🔍", "magnifying left"], ["🔎", "magnifying right"], ["🔏", "lock pen"],
+  ["🔐", "locked key"], ["🔒", "locked"], ["🔓", "unlocked"],
+  ["❤️‍🔥", "heart on fire"], ["✅", "check"], ["❌", "cross"],
+  ["⭕", "hollow circle"], ["❗", "exclamation"], ["❓", "question"],
+  ["‼️", "double exclamation"], ["⁉️", "exclamation question"], ["💤", "sleep"],
+  ["🎵", "music note"], ["🎶", "music notes"], ["➕", "plus"],
+  ["➖", "minus"], ["➗", "divide"], ["✖️", "multiply"],
+  ["♾️", "infinity"], ["💲", "dollar sign"], ["™️", "trademark"],
+  ["©️", "copyright"], ["®️", "registered"], ["🔚", "end"],
+  ["🔙", "back"], ["🔛", "on"], ["🔝", "top"],
+  ["🔜", "soon"], ["☑️", "check box"], ["🔘", "radio button"],
+  ["⚪", "white circle"], ["⚫", "black circle"], ["🔴", "red circle"],
+  ["🔵", "blue circle"], ["🔺", "red triangle up"], ["🔻", "red triangle down"],
+  ["🔸", "orange diamond"], ["🔹", "blue diamond"], ["🔶", "large orange diamond"],
+  ["🔷", "large blue diamond"], ["🔳", "white square button"], ["🔲", "black square button"],
+  ["▪️", "black small square"], ["▫️", "white small square"], ["◾", "black medium square"],
+  ["◽", "white medium square"], ["◼️", "black medium square"], ["◻️", "white medium square"],
+  ["🟥", "red square"], ["🟧", "orange square"], ["🟨", "yellow square"],
+  ["🟩", "green square"], ["🟦", "blue square"], ["🟪", "purple square"],
+  ["⬛", "black large square"], ["⬜", "white large square"], ["🔈", "speaker low"],
+  ["🔇", "muted"], ["🔉", "speaker medium"], ["🔊", "speaker high"],
+  ["🔔", "bell"], ["🔕", "bell slash"], ["📣", "megaphone"],
+  ["📢", "loudspeaker"], ["💬", "speech"], ["💭", "thought"],
+  ["♠️", "spade"], ["♥️", "heart suit"], ["♦️", "diamond suit"],
+  ["♣️", "club suit"], ["🃏", "joker"], ["🎴", "flower cards"],
+  ["🀄", "mahjong"], ["🕐", "one oclock"], ["🇺🇬", "uganda flag"],
+  ["🏁", "chequered flag"], ["🚩", "triangular flag"], ["🎌", "crossed flags"],
+  ["🏴", "black flag"], ["🏳️", "white flag"]
+];
+
+const closeEmojiPicker = () => {
+  if (!emojiPicker || !emojiBtn) return;
+  emojiPicker.classList.remove("is-open");
+  emojiPicker.hidden = true;
+  emojiBtn.setAttribute("aria-expanded", "false");
+};
+
+const placeEmojiPicker = () => {
+  if (!emojiPicker || !emojiBtn) return;
+  const rect = emojiBtn.getBoundingClientRect();
+  const gap = 8;
+  const spaceAbove = Math.max(0, rect.top - gap - 8);
+  const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - gap - 8);
+  const openAbove = spaceAbove >= 160 || spaceAbove >= spaceBelow;
+  const room = openAbove ? spaceAbove : spaceBelow;
+  emojiPicker.style.maxHeight = `${Math.round(Math.max(140, Math.min(280, room)))}px`;
+  const width = emojiPicker.offsetWidth || 292;
+  const height = emojiPicker.offsetHeight || 280;
+  const left = Math.min(
+    Math.max(8, rect.right - width),
+    window.innerWidth - width - 8
+  );
+  const top = openAbove ? rect.top - height - gap : rect.bottom + gap;
+  emojiPicker.style.left = `${Math.round(left)}px`;
+  emojiPicker.style.top = `${Math.round(Math.max(8, Math.min(top, window.innerHeight - height - 8)))}px`;
+};
+
+const insertEmoji = (emoji) => {
+  if (!msgInput) return;
+  const start = msgInput.selectionStart ?? msgInput.value.length;
+  const end = msgInput.selectionEnd ?? msgInput.value.length;
+  msgInput.value = `${msgInput.value.slice(0, start)}${emoji}${msgInput.value.slice(end)}`;
+  const caret = start + emoji.length;
+  msgInput.focus();
+  msgInput.setSelectionRange(caret, caret);
+  msgInput.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+const renderEmojiBoard = (query = "") => {
+  if (!emojiGrid) return;
+  const needle = query.trim().toLowerCase();
+  const matches = EMOJI_BOARD.filter((item) => !needle || item[1].includes(needle) || item[0].includes(needle));
+  emojiGrid.replaceChildren();
+  if (!matches.length) {
+    const empty = document.createElement("p");
+    empty.className = "emoji-empty";
+    empty.textContent = "No emoji found";
+    emojiGrid.appendChild(empty);
+    return;
+  }
+  matches.forEach(([emoji, name]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "emoji-item";
+    button.textContent = emoji;
+    button.title = name;
+    button.setAttribute("aria-label", name);
+    button.addEventListener("click", () => insertEmoji(emoji));
+    emojiGrid.appendChild(button);
+  });
+};
+
+const openEmojiPicker = () => {
+  if (!emojiPicker || !emojiBtn) return;
+  if (emojiPicker.parentElement !== document.body) document.body.appendChild(emojiPicker);
+  emojiPicker.hidden = false;
+  emojiPicker.classList.add("is-open");
+  emojiBtn.setAttribute("aria-expanded", "true");
+  renderEmojiBoard(emojiSearch ? emojiSearch.value : "");
+  placeEmojiPicker();
+  emojiSearch?.focus();
+};
+
+if (emojiBtn && emojiPicker && emojiGrid) {
+  emojiBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (emojiPicker.classList.contains("is-open")) closeEmojiPicker();
+    else openEmojiPicker();
+  });
+  emojiSearch?.addEventListener("input", () => {
+    renderEmojiBoard(emojiSearch.value);
+    placeEmojiPicker();
+  });
+  emojiSearch?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") event.preventDefault();
+  });
+  emojiPicker.addEventListener("click", (event) => event.stopPropagation());
+  document.addEventListener("click", (event) => {
+    if (!emojiPicker.classList.contains("is-open")) return;
+    if (event.target.closest("#emoji-picker, #emoji-btn")) return;
+    closeEmojiPicker();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeEmojiPicker();
+  });
+  window.addEventListener("resize", () => {
+    if (emojiPicker.classList.contains("is-open")) placeEmojiPicker();
+  });
+}
+
 // Handle outgoing messages
 const handleOutgoingMsg = (e) => {
   if (e) e.preventDefault();
+  closeEmojiPicker();
   userData.message = msgInput.value.trim();
   if (!userData.message && !userData.file.data) return;
   const sentMessage = userData.message;
@@ -1592,6 +2032,3 @@ msgInput?.addEventListener("focus", fitMobileKeyboard);
 msgInput?.addEventListener("blur", () => {
   document.documentElement.style.removeProperty("--kb");
 });
-
-// Tooltip & Emoji Systems remain as defined in your previous version...
-// (Skipped for brevity but should be kept in your actual deployment)
