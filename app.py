@@ -271,6 +271,7 @@ _IMAGE_HOSTS = (
     ".fotmob.com",
     ".espncdn.com",
     ".thesportsdb.com",
+    ".transfermarkt.technology",
 )
 
 
@@ -299,6 +300,8 @@ def chat_image():
                     if "fotmob" in host
                     else "https://www.espn.com/"
                     if "espn" in host
+                    else "https://www.transfermarkt.com/"
+                    if "transfermarkt" in host
                     else "https://www.bing.com/"
                 ),
             },

@@ -65,6 +65,8 @@ _SKIP = {
     "fixtures", "upcoming", "what", "who", "won", "against", "club", "team",
     "time", "his", "her", "their", "about", "age", "current", "happening",
     "football", "soccer", "matches", "games", "scheduled", "its", "now", "right",
+    "show", "tell", "please", "display", "see", "want", "need", "can", "could",
+    "would", "should", "let", "kindly", "you", "your", "our", "we", "us", "i",
 }
 _CONCEPTS = (
     (r"difference between football and rugby",
@@ -679,10 +681,19 @@ def _espn_xi(team_name):
     except (requests.RequestException, ValueError):
         return None
     players = []
+    asked = team.get("name") or team_name
+    chosen = []
     for side in rosters:
         label = ((side.get("team") or {}).get("displayName") or "")
-        if not _same_team(label, team.get("name") or team_name):
-            continue
+        if _team_key(label) == _team_key(asked):
+            chosen.append(side)
+    if not chosen:
+        loose = [side for side in rosters if _same_team(((side.get("team") or {}).get("displayName") or ""), asked)]
+        if len(loose) == 1:
+            chosen = loose
+        elif loose:
+            chosen = [max(loose, key=lambda side: len(_team_key(((side.get("team") or {}).get("displayName") or ""))))]
+    for side in chosen:
         starters = [player for player in (side.get("roster") or []) if player.get("starter")][:11]
         for index, player in enumerate(starters):
             athlete = player.get("athlete") or {}
@@ -691,7 +702,7 @@ def _espn_xi(team_name):
                 continue
             slot = str(player.get("formationPlace") or "")
             across, down = _SLOT.get(slot, (0.15 + (index % 4) * 0.23, 0.2 + (index // 4) * 0.28))
-            headshot = ((athlete.get("headshot") or {}).get("href") or "") or _fotmob_photo(name)
+            headshot = ((athlete.get("headshot") or {}).get("href") or "")
             players.append({
                 "name": name,
                 "image": headshot,
@@ -706,11 +717,12 @@ def _espn_xi(team_name):
             })
     if not players:
         return None
+    _fill_faces(players)
     team_id = ""
-    for side in rosters:
+    for side in chosen:
         club = side.get("team") or {}
-        if _same_team(club.get("displayName") or "", team.get("name") or team_name):
-            team_id = str(club.get("id") or "")
+        team_id = str(club.get("id") or "")
+        if team_id:
             break
     facts = _roster_facts(league, team_id)
     captain = _plain(_captain_name(body))
@@ -721,11 +733,11 @@ def _espn_xi(team_name):
         player["captain"] = bool(captain and _plain(player["name"]) == captain)
     shown = team.get("name") or team_name
     logo = ""
-    for side in rosters:
+    for side in chosen:
         club = side.get("team") or {}
-        if _same_team(club.get("displayName") or "", shown):
-            marks = club.get("logos") or []
-            logo = (marks[0].get("href") if marks else "") or ""
+        marks = club.get("logos") or []
+        logo = (marks[0].get("href") if marks else "") or ""
+        if logo:
             break
     return {
         "text": (
@@ -737,6 +749,164 @@ def _espn_xi(team_name):
         "focus": {"team": shown, "event": event_id, "espn_league": league},
         "card": {"kind": "xi", "title": shown, "formation": "", "logo": logo, "players": players},
     }
+
+
+_FACE_CACHE = {}
+
+
+def _fill_faces(players):
+    """Use the Transfermarkt portrait for each starter."""
+    names = [player.get("name") or "" for player in players]
+    if not names:
+        return
+    with ThreadPoolExecutor(max_workers=min(6, len(names))) as pool:
+        photos = list(pool.map(_transfermarkt_face, names))
+    for player, photo in zip(players, photos):
+        player["image"] = photo or ""
+
+
+def _name_tokens(name):
+    text = _plain(name).replace("-", " ").replace("'", " ")
+    return {part for part in text.split() if part}
+
+
+def _transfermarkt_face(name):
+    """The clear head portrait Transfermarkt publishes for this player."""
+    key = _plain(name)
+    if not key:
+        return ""
+    if key in _FACE_CACHE:
+        return _FACE_CACHE[key]
+    photo = ""
+    for query in (name, name.replace("-", " ")):
+        photo = _transfermarkt_search(name, query)
+        if photo:
+            break
+    _FACE_CACHE[key] = photo
+    return photo
+
+
+def _transfermarkt_search(name, query):
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://www.transfermarkt.com/",
+    }
+    try:
+        response = requests.get(
+            "https://www.transfermarkt.com/schnellsuche/ergebnis/schnellsuche",
+            params={"query": query},
+            headers=headers,
+            timeout=12,
+        )
+        response.raise_for_status()
+        page = response.text
+    except requests.RequestException:
+        return ""
+    wanted = _name_tokens(name)
+    rows = re.findall(
+        r'<img src="(https://img\.a\.transfermarkt\.technology/portrait/[^"]+)"[^>]*(?:title|alt)="([^"]+)"',
+        page,
+    )
+    chosen = ""
+    for src, listed in rows:
+        if _name_tokens(listed) == wanted:
+            chosen = src
+            break
+    if not chosen:
+        return ""
+    big = re.sub(r"/portrait/[^/]+/", "/portrait/big/", chosen)
+    return big
+
+
+def _wiki_faces(names):
+    """One Wikipedia read for the starters who still need a picture."""
+    wanted = []
+    faces = {}
+    for name in names:
+        key = _plain(name)
+        if not key:
+            continue
+        if key in _FACE_CACHE:
+            faces[key] = _FACE_CACHE[key]
+        elif name not in wanted:
+            wanted.append(name)
+    if not wanted:
+        return faces
+    try:
+        response = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "titles": "|".join(wanted),
+                "prop": "pageimages",
+                "piprop": "thumbnail",
+                "pithumbsize": 240,
+                "format": "json",
+                "redirects": 1,
+            },
+            headers={"User-Agent": "e-Chat/1.0 (local educational chatbot)"},
+            timeout=12,
+        )
+        response.raise_for_status()
+        body = response.json().get("query") or {}
+    except (requests.RequestException, ValueError):
+        return faces
+    pages = {}
+    for page in (body.get("pages") or {}).values():
+        thumb = ((page.get("thumbnail") or {}).get("source") or "")
+        if str(thumb).startswith("https://"):
+            pages[_plain(page.get("title") or "")] = thumb
+    aliases = {}
+    for row in (body.get("normalized") or []) + (body.get("redirects") or []):
+        aliases[_plain(row.get("from") or "")] = _plain(row.get("to") or "")
+    for name in wanted:
+        key = _plain(name)
+        seen = set()
+        while key in aliases and key not in seen:
+            seen.add(key)
+            key = aliases[key]
+        photo = pages.get(key) or pages.get(_plain(name)) or ""
+        _FACE_CACHE[_plain(name)] = photo
+        faces[_plain(name)] = photo
+    return faces
+
+
+def _sportsdb_face(name):
+    """A published cutout, or None when TheSportsDB is refusing the lookup."""
+    if not name:
+        return ""
+    for attempt in (name, _plain(name)):
+        try:
+            response = requests.get(
+                f"{_API}/searchplayers.php",
+                params={"p": attempt},
+                headers=_HEADERS,
+                timeout=8,
+            )
+        except requests.RequestException:
+            return ""
+        if response.status_code == 429:
+            return None
+        if not response.ok:
+            return ""
+        try:
+            players = (response.json() or {}).get("player") or []
+        except ValueError:
+            return None
+        wanted = _plain(name)
+        chosen = next((player for player in players if _plain(player.get("strPlayer") or "") == wanted), None)
+        if not chosen and players and len(wanted.split()) >= 2:
+            chosen = next((player for player in players if wanted in _plain(player.get("strPlayer") or "")), None)
+        if not chosen:
+            continue
+        for key in ("strCutout", "strThumb", "strRender"):
+            href = chosen.get(key) or ""
+            if str(href).startswith("https://"):
+                _FACE_CACHE[wanted] = href
+                return href
+        return ""
+    return ""
 
 
 def _fotmob_photo(name):
@@ -3418,7 +3588,7 @@ def _wiki(term, question):
 def _subject(text):
     text = re.sub(r"['’]s\b", "", text or "")
     cleaned = re.sub(
-        r"\b(what|when|who|which|is|are|was|were|will|did|the|next|last|latest|final|match|result|score|of|for|does|do|play|playing|played|win|won|against|vs|versus|today|tomorrow|yesterday|live|fixture|fixtures|upcoming|club|team|time|his|her|happening|football|soccer|matches|they|starters|starting|start|starts|eleven|lineup|player|players|list|squad|roster|give|me|their|most|recently|completed|finished|just|scheduled)\b",
+        r"\b(what|when|who|which|is|are|was|were|will|did|the|next|last|latest|final|match|result|score|of|for|does|do|play|playing|played|win|won|against|vs|versus|today|tomorrow|yesterday|live|fixture|fixtures|upcoming|club|team|time|his|her|happening|football|soccer|matches|they|starters|starting|start|starts|eleven|lineup|player|players|list|squad|roster|give|me|their|most|recently|completed|finished|just|scheduled|show|tell|please|display|see|want|need|can|could|would|should|let|kindly|you|your|our|we|us|i)\b",
         " ",
         text,
         flags=re.IGNORECASE,
@@ -3454,6 +3624,16 @@ def _national_side(asked, shown):
 
 def _espn_pick(name):
     query = _ALIASES.get(_plain(name), name)
+    picked = _espn_pick_query(query)
+    if picked or _plain(query) == "congo":
+        return picked
+    near = _near_team(query)
+    if near and _plain(near) != _plain(query):
+        return _espn_pick_query(near)
+    return None
+
+
+def _espn_pick_query(query):
     try:
         found = requests.get(
             "https://site.web.api.espn.com/apis/common/v3/search",
@@ -3511,8 +3691,7 @@ def _espn_pick_from_lists(name):
     return None
 
 
-def _espn_items(name):
-    query = _ALIASES.get(_plain(name), name)
+def _espn_search(query):
     try:
         found = requests.get(
             "https://site.web.api.espn.com/apis/common/v3/search",
@@ -3527,6 +3706,74 @@ def _espn_items(name):
         ]
     except (requests.RequestException, ValueError):
         return []
+
+
+def _espn_items(name):
+    query = _ALIASES.get(_plain(name), name)
+    items = _espn_search(query)
+    if items:
+        return items
+    near = _near_team(query)
+    if near and _plain(near) != _plain(query):
+        return _espn_search(near)
+    return []
+
+
+_CLUB_NAMES = []
+
+
+def _club_names():
+    """Club names from the main European leagues, used only to correct a close misspelling."""
+    if _CLUB_NAMES:
+        return _CLUB_NAMES
+    names = []
+    for slug in ("eng.1", "eng.2", "esp.1", "ita.1", "ger.1", "fra.1"):
+        try:
+            page = requests.get(
+                f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/teams",
+                params={"limit": 50},
+                headers=_HEADERS,
+                timeout=12,
+            )
+            page.raise_for_status()
+            body = page.json()
+            teams = ((body.get("sports") or [{}])[0].get("leagues") or [{}])[0].get("teams") or []
+        except (requests.RequestException, ValueError, IndexError):
+            teams = []
+        for row in teams:
+            team = row.get("team") or row
+            shown = team.get("displayName") or ""
+            if shown:
+                names.append(shown)
+    for slug in _NATIONAL_LISTS:
+        listed = _TEAM_LISTS.get(slug)
+        if listed is None:
+            _espn_pick_from_lists("uganda")
+            listed = _TEAM_LISTS.get(slug) or []
+        for row in listed:
+            team = row.get("team") or row
+            shown = team.get("displayName") or ""
+            if shown:
+                names.append(shown)
+    _CLUB_NAMES.extend(names)
+    return _CLUB_NAMES
+
+
+def _near_team(name):
+    """The listed team when the asked name is one close misspelling away."""
+    import difflib
+    wanted = _plain(name)
+    if len(wanted) < 6:
+        return ""
+    best = ""
+    score = 0.0
+    for shown in _club_names():
+        ratio = difflib.SequenceMatcher(None, wanted, _plain(shown)).ratio()
+        if ratio > score:
+            best, score = shown, ratio
+    if score >= 0.86 and _plain(best) != wanted:
+        return best
+    return ""
 
 
 def _world_cup_item(item):
