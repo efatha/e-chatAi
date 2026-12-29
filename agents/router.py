@@ -44,6 +44,8 @@ from agents.knowledge_agent import (
     science_images,
     _one_edit,
     article_image,
+    place_image,
+    place_subject,
     _common_senses,
     etymology_reply,
     explain_word_reply,
@@ -863,6 +865,29 @@ def answer_question(
     if text and not has_file:
         pictured = picture_request(text)
         if pictured:
+            located = place_subject(pictured)
+            if located:
+                photo = place_image(pictured)
+                if photo:
+                    reply = _with_name(
+                        f"Here is a picture of {located['place']} from Wikimedia Commons.",
+                        username,
+                    )
+                    return {
+                        "response": reply,
+                        "source": "knowledge",
+                        "provider": "commons",
+                        "commons": photo,
+                        "focus": {"topic": located["place"], "kind": "picture"},
+                    }
+                return {
+                    "response": _with_name(
+                        f"I couldn’t find a free picture of {located['place']} on Wikimedia Commons.",
+                        username,
+                    ),
+                    "source": "knowledge",
+                    "provider": "commons",
+                }
             lead = article_image(pictured)
             if isinstance(lead, dict) and lead.get("alternates"):
                 seen = []
@@ -1260,6 +1285,12 @@ def _definition_from_local_or_wikipedia(text, independent, username):
         "source": "knowledge",
         "provider": "wikipedia",
     }
+    located = place_subject(found["term"])
+    if located:
+        photo = place_image(found["term"])
+        if photo:
+            result["commons"] = photo
+        return result
     photo = article_image(found["term"])
     if photo:
         result["commons"] = photo

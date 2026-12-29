@@ -316,7 +316,7 @@ def commons_images(term, limit=3):
 
 def _fresh_commons_images(subject, limit=3, width=1280):
     pages = {}
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             response = requests.get(
                 "https://commons.wikimedia.org/w/api.php",
@@ -334,13 +334,13 @@ def _fresh_commons_images(subject, limit=3, width=1280):
                 headers={"User-Agent": WIKI_USER_AGENT},
                 timeout=16,
             )
-            if response.status_code == 429 and attempt == 0:
+            if response.status_code == 429 and attempt < 2:
                 import time
                 time.sleep(2)
                 continue
             response.raise_for_status()
             data = response.json()
-            if data.get("error") and attempt == 0:
+            if data.get("error") and attempt < 2:
                 import time
                 time.sleep(2)
                 continue
@@ -350,7 +350,7 @@ def _fresh_commons_images(subject, limit=3, width=1280):
             logger.warning("Commons search failed: %s", type(exc).__name__)
             return []
     photos = []
-    for page in pages.values():
+    for page in sorted(pages.values(), key=lambda item: item.get("index", 99)):
         info = (page.get("imageinfo") or [None])[0] or {}
         mime = (info.get("mime") or "").lower()
         thumb = info.get("thumburl") or ""
@@ -3322,6 +3322,148 @@ def _usable_depiction(photo):
     if ".svg" in blob.lower():
         return False
     return not _OFF_TOPIC_PICTURE.search(blob)
+
+
+_PLACE_DESC = re.compile(
+    r"\b(?:country|city|town|capital|village|municipality|district|province|region|island|county|republic)\b",
+    re.IGNORECASE,
+)
+_PLACE_DETAILS = (
+    "map", "flag", "skyline", "night", "sunset", "sunrise", "aerial",
+    "street", "panorama", "downtown", "landscape",
+)
+_PLACE_SKIP = {"a", "an", "the", "of", "at", "in", "on"}
+
+
+def place_subject(term):
+    """The place and any picture detail named in the request, or None."""
+    text = _clean_term(term)
+    if not text:
+        return None
+    found = _place_record(text)
+    if found:
+        return found
+    details = []
+    kept = []
+    for word in re.findall(r"[A-Za-z']+", text):
+        low = word.lower()
+        if low in _PLACE_DETAILS:
+            details.append(low)
+        elif low not in _PLACE_SKIP:
+            kept.append(word)
+    place = " ".join(kept).strip()
+    if not details or not place or place.lower() == text.lower():
+        return None
+    found = _place_record(place)
+    if not found:
+        return None
+    found["details"] = details
+    return found
+
+
+def _place_record(name):
+    payload = _summary_payload(name)
+    if not payload or payload.get("type") == "disambiguation":
+        return None
+    description = payload.get("description") or ""
+    if not _PLACE_DESC.search(description):
+        return None
+    kind = "country" if re.search(r"\bcountry\b", description, re.I) else "place"
+    return {
+        "place": payload.get("title") or name,
+        "kind": kind,
+        "details": [],
+        "payload": payload,
+    }
+
+
+def _mentions_place(text, place):
+    blob = re.sub(r"[_-]+", " ", text or "").lower()
+    words = [word for word in re.findall(r"[a-z0-9]+", (place or "").lower()) if word not in _PLACE_SKIP]
+    return bool(words) and all(word in blob for word in words)
+
+
+def _wiki_photo(payload, title):
+    original = ((payload or {}).get("originalimage") or {}).get("source") or ""
+    wide = _wide_commons(original) or _sharp_url(((payload or {}).get("thumbnail") or {}).get("source") or "")
+    if not wide or ".svg" in wide.lower() or "flag_of_" in wide.lower():
+        return None
+    return {
+        "thumbnail": wide,
+        "page": (((payload or {}).get("content_urls") or {}).get("desktop") or {}).get("page") or "",
+        "title": title,
+        "creator": "Wikimedia",
+        "license": (payload or {}).get("description") or "See the Wikipedia page",
+    }
+
+
+def _flag_photo(place):
+    country = _wikidata_item(place)
+    filename = _claim_filename(country, "P41") if country else None
+    return _commons_file(filename) if filename else None
+
+
+def _map_photo(place):
+    photo = wikidata_image(place)
+    title = (photo or {}).get("title") or ""
+    if photo and re.search(r"\b(?:map|location)\b", title, re.I) and _mentions_place(title, place):
+        return photo
+    for photo in _fresh_commons_images(f"{place} map", limit=8, width=1280):
+        blob = f"{photo.get('title') or ''} {photo.get('description') or ''}"
+        if _mentions_place(blob, place) and re.search(r"\bmap\b", blob, re.I):
+            return photo
+    return None
+
+
+def _view_photo(place, payload):
+    photo = _wiki_photo(payload, place)
+    if photo:
+        return photo
+    photo = wikidata_image(place)
+    title = (photo or {}).get("title") or ""
+    if photo and _mentions_place(title, place) and not re.search(r"\bflag\b", title, re.I):
+        return photo
+    for photo in _fresh_commons_images(place, limit=8, width=1280):
+        blob = f"{photo.get('title') or ''} {photo.get('description') or ''}"
+        if not _mentions_place(blob, place):
+            continue
+        if re.search(r"\b(?:map|flag|logo|coat of arms)\b", blob, re.I):
+            continue
+        if (photo.get("thumbnail") or "").lower().endswith(".svg"):
+            continue
+        return photo
+    return None
+
+
+def _detail_photo(place, details):
+    query = " ".join([place] + details)
+    wanted = [detail for detail in details if detail != "flag"]
+    for photo in _fresh_commons_images(query, limit=8, width=1280):
+        blob = f"{photo.get('title') or ''} {photo.get('description') or ''}"
+        if not _mentions_place(blob, place):
+            continue
+        if any(detail not in blob.lower().replace("_", " ") for detail in wanted):
+            continue
+        return photo
+    return None
+
+
+def place_image(term):
+    """A picture of the named place, filtered by any detail in the request."""
+    subject = place_subject(term)
+    if not subject:
+        return None
+    place = subject["place"]
+    details = subject.get("details") or []
+    if "flag" in details:
+        return _flag_photo(place)
+    if "map" in details:
+        return _map_photo(place)
+    if details:
+        return _detail_photo(place, details)
+    if subject.get("kind") == "country":
+        return _map_photo(place)
+    return _view_photo(place, subject.get("payload"))
 
 
 def article_image(term):
