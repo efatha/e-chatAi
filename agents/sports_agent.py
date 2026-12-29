@@ -3028,7 +3028,10 @@ def _catch_up_records(entries, league):
 def _standing_reply(entries, group_name, season, league, country, team_key=None, afcon=False, require_team=True, limit=None):
     group_ids = {str((entry.get("team") or {}).get("id") or "") for entry in entries}
     group_ids.discard("")
-    fresh = _catch_up_records(entries, league)
+    if len(group_ids) > 8:
+        fresh = {}
+    else:
+        fresh = _catch_up_records(entries, league)
     forms = _table_forms(league, group_ids, afcon)
     rows = []
     asked = None
@@ -3202,7 +3205,7 @@ def _table_forms(league, team_ids, afcon=False):
         return team_id, [mark for _date, mark in dated[-5:]]
 
     forms = {}
-    with ThreadPoolExecutor(max_workers=min(8, max(len(ids), 1))) as pool:
+    with ThreadPoolExecutor(max_workers=min(10, max(len(ids), 1))) as pool:
         for team_id, marks in pool.map(one, ids):
             forms[team_id] = marks
     return forms
@@ -3216,7 +3219,7 @@ def _dated_form(league, team_id, group_ids=None, afcon=False):
         response = requests.get(
             f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league}/teams/{team_id}/schedule",
             headers=_HEADERS,
-            timeout=12,
+            timeout=6,
         )
         response.raise_for_status()
         events = response.json().get("events") or []
