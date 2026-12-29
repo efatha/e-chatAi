@@ -11,6 +11,7 @@ import logging
 import os
 import random
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -312,6 +313,204 @@ def commons_images(term, limit=3):
         return photos
     remembered = _remembered_image(subject)
     return [remembered] if remembered else []
+
+
+_ALAMY_CACHE = {}
+
+
+def alamy_image(term):
+    """The first picture on the Alamy stock-photo page for this request."""
+    import json
+    import shutil
+    import socket
+    import subprocess
+    import tempfile
+    from urllib.parse import urlparse
+
+    query = re.sub(r"\s+", " ", (term or "").strip())
+    if not query:
+        return None
+    cached = _ALAMY_CACHE.get(query.lower())
+    if cached:
+        return dict(cached)
+    slug = re.sub(r"[^a-z0-9]+", "-", query.lower()).strip("-")
+    if not slug:
+        return None
+    page_url = (
+        "https://www.alamy.com/stock-photo/"
+        + slug
+        + ".html?sortBy=relevant&utm_source=chatgpt.com"
+    )
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    if not os.path.isfile(chrome):
+        return None
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    profile = tempfile.mkdtemp(prefix="e-chat-alamy-")
+    process = None
+    try:
+        process = subprocess.Popen(
+            [
+                chrome,
+                f"--remote-debugging-port={port}",
+                f"--user-data-dir={profile}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--window-position=-32000,-32000",
+                "--window-size=1400,900",
+                page_url,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        found = None
+        for _ in range(36):
+            time.sleep(0.5)
+            debugger = ""
+            try:
+                tabs = requests.get(f"http://127.0.0.1:{port}/json", timeout=2).json()
+            except (requests.RequestException, ValueError):
+                continue
+            for tab in tabs:
+                if "alamy.com/stock-photo/" in (tab.get("url") or "") and tab.get("webSocketDebuggerUrl"):
+                    debugger = tab["webSocketDebuggerUrl"]
+                    break
+            if not debugger:
+                continue
+            try:
+                found = _chrome_first_alamy(debugger, socket, json, urlparse)
+            except (OSError, ValueError, json.JSONDecodeError):
+                found = None
+            if found and re.search(r"c\d+\.alamy\.com/(?:zooms|comp|450v)/", str(found.get("src") or "")):
+                break
+        if not found or not str(found.get("src") or "").startswith("https://"):
+            return None
+        preview = _alamy_preview(found["src"])
+        title = found.get("alt") or _alamy_title(preview) or query
+        photo = {
+            "thumbnail": preview,
+            "page": found.get("href") or page_url,
+            "title": title,
+            "description": title,
+            "creator": "Alamy",
+            "license": "Alamy",
+            "license_url": page_url,
+        }
+        _ALAMY_CACHE[query.lower()] = photo
+        return dict(photo)
+    except (OSError, ValueError, requests.RequestException):
+        return None
+    finally:
+        if process and process.poll() is None:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def _alamy_preview(src):
+    """Use the clearer Alamy preview of the same first result."""
+    match = re.search(
+        r"(https://c\d+\.alamy\.com)/450v/([^/]+)/([^/?#]+\.jpg)",
+        src or "",
+        re.IGNORECASE,
+    )
+    if match:
+        return f"{match.group(1)}/comp/{match.group(2)}/{match.group(3)}"
+    return src
+
+
+def _alamy_title(src):
+    match = re.search(r"/([^/]+)\.jpg(?:$|\?)", src or "", re.IGNORECASE)
+    if not match:
+        return ""
+    name = re.sub(r"-[a-z0-9]+$", "", match.group(1), flags=re.IGNORECASE)
+    words = name.replace("-", " ").strip()
+    return words[:1].upper() + words[1:] if words else ""
+
+
+def _chrome_first_alamy(debugger, socket, json, urlparse):
+    parsed = urlparse(debugger)
+    sock = socket.create_connection((parsed.hostname, parsed.port), timeout=8)
+    try:
+        key = "dGhlIHNhbXBsZSBub25jZQ=="
+        sock.sendall(
+            (
+                f"GET {parsed.path} HTTP/1.1\r\n"
+                f"Host: {parsed.hostname}:{parsed.port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+                "\r\n"
+            ).encode()
+        )
+        header = b""
+        while b"\r\n\r\n" not in header:
+            chunk = sock.recv(4096)
+            if not chunk:
+                return None
+            header += chunk
+        expression = """(() => {
+          const tile = document.querySelector('[data-testid="search-tile-1"]');
+          const img = tile ? tile.querySelector('img') : null;
+          const link = tile ? tile.querySelector('a') : null;
+          const meta = document.querySelector('meta[property="og:image"]');
+          const tileSrc = img ? (img.currentSrc || img.src || img.getAttribute('src') || '') : '';
+          return JSON.stringify({
+            src: tileSrc || (meta ? (meta.content || '') : ''),
+            alt: img ? (img.alt || img.title || '') : '',
+            href: link ? link.href : ''
+          });
+        })()"""
+        payload = json.dumps({
+            "id": 1,
+            "method": "Runtime.evaluate",
+            "params": {"expression": expression, "returnByValue": True},
+        }).encode()
+        mask = os.urandom(4)
+        masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+        frame = bytearray([0x81])
+        length = len(payload)
+        if length < 126:
+            frame.append(0x80 | length)
+        elif length < 65536:
+            frame.append(0x80 | 126)
+            frame.extend(length.to_bytes(2, "big"))
+        else:
+            frame.append(0x80 | 127)
+            frame.extend(length.to_bytes(8, "big"))
+        sock.sendall(bytes(frame) + mask + masked)
+        first = sock.recv(2)
+        if len(first) < 2:
+            return None
+        size = first[1] & 0x7F
+        if size == 126:
+            size = int.from_bytes(sock.recv(2), "big")
+        elif size == 127:
+            size = int.from_bytes(sock.recv(8), "big")
+        data = b""
+        while len(data) < size:
+            chunk = sock.recv(size - len(data))
+            if not chunk:
+                break
+            data += chunk
+        message = json.loads(data.decode())
+        value = (((message.get("result") or {}).get("result") or {}).get("value") or "")
+        return json.loads(value) if value else None
+    finally:
+        sock.close()
 
 
 def _fresh_commons_images(subject, limit=3, width=1280):
@@ -2783,20 +2982,8 @@ def _plain_title(value):
 
 def _wiki_page(title):
     """(article title, intro) when Wikipedia has that page."""
-    try:
-        response = requests.get(
-            "https://en.wikipedia.org/api/rest_v1/page/summary/"
-            + requests.utils.quote(title.replace(" ", "_")),
-            headers={"User-Agent": WIKI_USER_AGENT, "Accept": "application/json"},
-            timeout=16,
-        )
-        if response.status_code == 404:
-            return None
-        response.raise_for_status()
-        payload = response.json() or {}
-    except (requests.RequestException, ValueError):
-        return None
-    if payload.get("type") == "disambiguation":
+    payload = _summary_payload(title)
+    if not payload or payload.get("type") == "disambiguation":
         return None
     extract = re.sub(r"\s+", " ", payload.get("extract") or "").strip()
     if len(extract) < 40:
@@ -3065,20 +3252,74 @@ def _referred_title(summary):
 
 def _summary_payload(title):
     """The Wikipedia summary record for one page title."""
+    page = (title or "").strip()
+    if not page:
+        return None
+    url = (
+        "https://en.wikipedia.org/api/rest_v1/page/summary/"
+        + requests.utils.quote(page.replace(" ", "_"))
+    )
+    last_error = ""
+    for attempt in range(3):
+        try:
+            response = requests.get(
+                url,
+                headers={"User-Agent": WIKI_USER_AGENT, "Accept": "application/json"},
+                timeout=16,
+            )
+            if response.status_code == 404:
+                return None
+            if response.status_code in {429, 500, 502, 503, 504}:
+                last_error = f"HTTP {response.status_code}"
+                time.sleep(0.4 * (attempt + 1))
+                continue
+            response.raise_for_status()
+            return response.json() or {}
+        except (requests.RequestException, ValueError) as exc:
+            last_error = type(exc).__name__
+            time.sleep(0.4 * (attempt + 1))
+    fallback = _extract_payload(page)
+    if fallback:
+        return fallback
+    if last_error:
+        logger.warning("Wikipedia summary failed: %s", last_error)
+    return None
+
+
+def _extract_payload(title):
+    """A summary-shaped record from the Wikipedia extracts API."""
     try:
         response = requests.get(
-            "https://en.wikipedia.org/api/rest_v1/page/summary/"
-            + requests.utils.quote((title or "").replace(" ", "_")),
-            headers={"User-Agent": WIKI_USER_AGENT, "Accept": "application/json"},
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "prop": "extracts|pageprops",
+                "exintro": 1,
+                "explaintext": 1,
+                "redirects": 1,
+                "titles": title,
+                "format": "json",
+            },
+            headers={"User-Agent": WIKI_USER_AGENT},
             timeout=16,
         )
-        if response.status_code == 404:
-            return None
         response.raise_for_status()
-        return response.json() or {}
-    except (requests.RequestException, ValueError) as exc:
-        logger.warning("Wikipedia summary failed: %s", type(exc).__name__)
+        pages = ((response.json() or {}).get("query") or {}).get("pages") or {}
+    except (requests.RequestException, ValueError):
         return None
+    for page in pages.values():
+        if not isinstance(page, dict) or "missing" in page:
+            continue
+        extract = re.sub(r"\s+", " ", page.get("extract") or "").strip()
+        if len(extract) < 40:
+            continue
+        props = page.get("pageprops") or {}
+        return {
+            "title": page.get("title") or title,
+            "extract": extract,
+            "type": "disambiguation" if "disambiguation" in props else "standard",
+        }
+    return None
 
 
 def _wikipedia_plain_summary(title):
@@ -3332,7 +3573,7 @@ _PLACE_DETAILS = (
     "map", "flag", "skyline", "night", "sunset", "sunrise", "aerial",
     "street", "panorama", "downtown", "landscape",
 )
-_PLACE_SKIP = {"a", "an", "the", "of", "at", "in", "on"}
+_PLACE_SKIP = {"a", "an", "the", "of", "at", "in", "on", "view"}
 
 
 def place_subject(term):

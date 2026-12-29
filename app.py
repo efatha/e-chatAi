@@ -149,7 +149,8 @@ def _cached_answer(message, focus):
 
 
 def _remember_answer(message, focus, result):
-    if not result.get("response"):
+    text = str(result.get("response") or "")
+    if not text or "confirm that from the public sources" in text.lower():
         return
     key = (
         message.lower(),
@@ -272,6 +273,7 @@ _IMAGE_HOSTS = (
     ".espncdn.com",
     ".thesportsdb.com",
     ".transfermarkt.technology",
+    ".alamy.com",
 )
 
 
@@ -302,6 +304,8 @@ def chat_image():
                     if "espn" in host
                     else "https://www.transfermarkt.com/"
                     if "transfermarkt" in host
+                    else "https://www.alamy.com/"
+                    if "alamy" in host
                     else "https://www.bing.com/"
                 ),
             },

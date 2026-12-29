@@ -19,6 +19,7 @@ from agents.knowledge_agent import (
     detect_lookup,
     looks_like_open_question,
     search_result_text,
+    alamy_image,
     commons_image,
     commons_images,
     composed_words,
@@ -865,6 +866,18 @@ def answer_question(
     if text and not has_file:
         pictured = picture_request(text)
         if pictured:
+            photo = alamy_image(pictured)
+            if photo:
+                return {
+                    "response": _with_name(
+                        f"Here is a picture of {pictured} from Alamy.",
+                        username,
+                    ),
+                    "source": "knowledge",
+                    "provider": "alamy",
+                    "commons": photo,
+                    "focus": {"topic": pictured, "kind": "picture"},
+                }
             located = place_subject(pictured)
             if located:
                 photo = place_image(pictured)
@@ -905,7 +918,7 @@ def answer_question(
                     "response": reply,
                     "source": "knowledge",
                     "provider": "commons",
-                    "commons": lead["alternates"],
+                    "commons": lead["alternates"][:1],
                     "focus": {"topic": lead["object"], "kind": "picture"},
                 }
             if lead:
@@ -926,7 +939,7 @@ def answer_question(
                     "response": _with_name(fallback["text"], username),
                     "source": "knowledge",
                     "provider": "commons",
-                    "commons": fallback["photos"],
+                    "commons": (fallback["photos"] or [])[:1],
                     "focus": {"topic": pictured, "kind": "picture"},
                 }
             photos = commons_images(pictured, 1)
@@ -944,11 +957,11 @@ def answer_question(
                 }
             return {
                 "response": _with_name(
-                    f"I couldn’t find a free picture of {pictured} on Wikimedia Commons.",
+                    f"I couldn’t find a picture of {pictured}.",
                     username,
                 ),
                 "source": "knowledge",
-                "provider": "commons",
+                "provider": "alamy",
             }
 
     if text and not has_file and re.match(r"^how\s+", text, re.I):
